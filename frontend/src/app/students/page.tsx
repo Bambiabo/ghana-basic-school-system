@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { onAuthStateChanged } from "firebase/auth";
-import { auth, db } from "@/lib/firebase";
+import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
+import { db } from "@/lib/firebase";
 import { collection, addDoc, getDocs, deleteDoc, doc, query, where } from "firebase/firestore";
 import Link from "next/link";
 
@@ -23,19 +22,16 @@ export default function StudentsPage() {
     guardianName: "",
     guardianPhone: ""
   });
-  const router = useRouter();
+
+  const { ready, profile } = useAuthGuard();
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        router.push("/login");
-        return;
-      }
+    if (!ready) return;
+    (async () => {
       await loadStudents();
       setLoading(false);
-    });
-    return () => unsubscribe();
-  }, [router]);
+    })();
+  }, [ready]);
 
   const loadStudents = async () => {
     const snapshot = await getDocs(collection(db, "students"));
@@ -162,7 +158,7 @@ export default function StudentsPage() {
                     <p className="text-sm text-gray-500">{s.class} • {s.admissionNumber}</p>
                   </div>
                 </div>
-                <button onClick={() => deleteStudent(s.id)} className="text-red-600 text-sm">Delete</button>
+                {isAdmin(profile) && (<button onClick={() => deleteStudent(s.id)} className="text-red-600 text-sm">Delete</button>)}
               </div>
             ))
           )}

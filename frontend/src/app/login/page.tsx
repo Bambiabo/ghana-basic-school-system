@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { signInWithEmailAndPassword } from "firebase/auth";
+import { signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { getUserProfile } from "@/lib/useAuthGuard";
 import { auth } from "@/lib/firebase";
 
 export default function LoginPage() {
@@ -13,17 +14,46 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("status") === "pending") {
+      setError("Your account is waiting for approval by the school admin.");
+    }
+  }, []);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError("");
     try {
-      const userCredential = await signInWithEmailAndPassword(auth, email, password);
-      console.log("Login success:", userCredential.user);
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const profile = await getUserProfile(cred.user);
+      if (!profile) {
+        await signOut(auth);
+        setError("No staff profile found for this account. Please contact the school admin.");
+        return;
+      }
+      if (profile.status === "revoked") {
+        await signOut(auth);
+        setError("Your access has been revoked. Please contact the school admin.");
+        return;
+      }
+      if (profile.status !== "approved") {
+        await signOut(auth);
+        setError("Your account is waiting for approval by the school admin.");
+        return;
+      }
       router.push("/dashboard");
     } catch (err: any) {
-      console.error(err);
-      setError(err.message || "Login failed");
+      const code = err?.code || "";
+      if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"].includes(code)) {
+        setError("Incorrect email or password.");
+      } else if (code === "auth/too-many-requests") {
+        setError("Too many attempts. Please wait a few minutes and try again.");
+      } else if (code === "auth/network-request-failed") {
+        setError("Network error. Check your internet connection.");
+      } else {
+        setError("Login failed. Please try again.");
+      }
     } finally {
       setLoading(false);
     }

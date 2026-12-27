@@ -1,29 +1,25 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { onAuthStateChanged } from "firebase/auth";
-import { auth, db } from "@/lib/firebase";
-import { collection, getDocs, updateDoc, doc, deleteDoc } from "firebase/firestore";
+import { useAuthGuard } from "@/lib/useAuthGuard";
+import { db } from "@/lib/firebase";
+import { collection, getDocs, updateDoc, setDoc, doc, deleteDoc } from "firebase/firestore";
 import Link from "next/link";
 
 export default function AdminPage() {
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [backingUp, setBackingUp] = useState(false);
-  const router = useRouter();
+
+  const { ready, profile } = useAuthGuard({ requireAdmin: true });
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        router.push("/login");
-        return;
-      }
+    if (!ready) return;
+    (async () => {
       await loadUsers();
       setLoading(false);
-    });
-    return () => unsubscribe();
-  }, [router]);
+    })();
+  }, [ready]);
 
   const loadUsers = async () => {
     const snapshot = await getDocs(collection(db, "users"));
@@ -31,15 +27,23 @@ export default function AdminPage() {
     setUsers(data);
   };
 
-  const approveUser = async (id: string) => {
-    await updateDoc(doc(db, "users", id), { status: "approved" });
+  // Profiles live at users/{uid}. Older accounts used a random document ID;
+  // move them to users/{uid} whenever the admin changes their status.
+  const setStatus = async (id: string, status: "approved" | "revoked") => {
+    const u = users.find(x => x.id === id);
+    if (!u) return;
+    if (u.uid && u.id !== u.uid) {
+      const { id: _old, ...data } = u;
+      await setDoc(doc(db, "users", u.uid), { ...data, status });
+      await deleteDoc(doc(db, "users", u.id));
+    } else {
+      await updateDoc(doc(db, "users", id), { status });
+    }
     await loadUsers();
   };
 
-  const revokeUser = async (id: string) => {
-    await updateDoc(doc(db, "users", id), { status: "revoked" });
-    await loadUsers();
-  };
+  const approveUser = (id: string) => setStatus(id, "approved");
+  const revokeUser = (id: string) => setStatus(id, "revoked");
 
   const deleteUser = async (id: string) => {
     if (!confirm("Are you sure you want to delete this user?")) return;
@@ -135,6 +139,9 @@ export default function AdminPage() {
                   <p className="font-medium">{u.name || "No Name"}</p>
                   <p className="text-sm text-gray-500">{u.email} • approved</p>
                 </div>
+                {u.uid === profile?.uid ? (
+                  <span className="text-xs text-gray-500">You</span>
+                ) : (
                 <div className="space-x-2">
                   <button onClick={() => revokeUser(u.id)} className="bg-yellow-600 text-white px-3 py-1 rounded text-sm">
                     Revoke
@@ -143,6 +150,7 @@ export default function AdminPage() {
                     Delete
                   </button>
                 </div>
+                )}
               </div>
             ))
           )}

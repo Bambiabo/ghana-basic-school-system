@@ -1,10 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { createUserWithEmailAndPassword, sendEmailVerification } from "firebase/auth";
+import { createUserWithEmailAndPassword, sendEmailVerification, signOut } from "firebase/auth";
 import { auth, db } from "@/lib/firebase";
-import { collection, addDoc, getDocs, query, where } from "firebase/firestore";
+import { doc, setDoc } from "firebase/firestore";
 import Link from "next/link";
 
 export default function RegisterPage() {
@@ -14,32 +13,29 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
-  const router = useRouter();
-
+  
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError("");
 
     try {
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+      const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
       const user = userCredential.user;
 
-      // Check if this is the first user
-      const usersSnapshot = await getDocs(collection(db, "users"));
-      const isFirstUser = usersSnapshot.empty;
-
-      await addDoc(collection(db, "users"), {
+      // Every new account starts as a pending teacher. The school admin
+      // must approve it before it can be used.
+      await setDoc(doc(db, "users", user.uid), {
         uid: user.uid,
-        name,
-        email,
-        role: isFirstUser ? "admin" : "teacher",
-        status: isFirstUser ? "approved" : "pending",
+        name: name.trim(),
+        email: email.trim(),
+        role: "teacher",
+        status: "pending",
         createdAt: new Date().toISOString()
       });
-
       await sendEmailVerification(user);
 
+      await signOut(auth);
       setSuccess(true);
     } catch (err: any) {
       if (err.code === "auth/email-already-in-use") {
@@ -47,7 +43,7 @@ export default function RegisterPage() {
       } else if (err.code === "auth/weak-password") {
         setError("Password should be at least 6 characters.");
       } else {
-        setError(err.message || "Registration failed");
+        setError("Registration failed. Please try again.");
       }
     } finally {
       setLoading(false);
@@ -61,7 +57,7 @@ export default function RegisterPage() {
           <div className="text-5xl mb-4">✅</div>
           <h2 className="text-xl font-bold mb-2">Account Created</h2>
           <p className="text-gray-600 mb-4">
-            Please check your email and verify your account. After verification, the admin will approve your account before you can log in.
+            Please check your email to verify your address. The school admin must approve your account before you can log in.
           </p>
           <Link href="/login" className="bg-green-700 text-white px-6 py-2 rounded-lg inline-block">
             Go to Login
