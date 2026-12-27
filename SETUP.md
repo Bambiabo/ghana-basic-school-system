@@ -33,3 +33,12 @@ sender name and template under **Authentication → Templates → Password reset
 - New accounts register as **pending teachers** and cannot log in until the admin approves them.
 - Only **admins** can open the Admin Panel, approve/revoke/delete staff, download backups and delete students.
 - Revoked accounts are signed out and blocked.
+- Roles: **teacher**, **bursar** (can manage school fees) and **admin**. The admin sets roles in the Admin Panel.
+
+## School fees
+
+- **Fee Structure** (admin only): set fee items (Tuition, PTA, Feeding, ...) per class, per term and academic year.
+- **Students & Balances**: see what each student owes, record payments, add arrears or discounts,
+  send SMS reminders to guardians and export a CSV.
+- **Payments**: every payment gets a receipt number and printable receipt. Payments cannot be deleted;
+  an admin can void one with a reason, which keeps a full audit trail.

@@ -28,19 +28,22 @@ export default function AdminPage() {
   };
 
   // Profiles live at users/{uid}. Older accounts used a random document ID;
-  // move them to users/{uid} whenever the admin changes their status.
-  const setStatus = async (id: string, status: "approved" | "revoked") => {
+  // move them to users/{uid} whenever the admin changes them.
+  const updateUser = async (id: string, changes: Record<string, string>) => {
     const u = users.find(x => x.id === id);
     if (!u) return;
     if (u.uid && u.id !== u.uid) {
       const { id: _old, ...data } = u;
-      await setDoc(doc(db, "users", u.uid), { ...data, status });
+      await setDoc(doc(db, "users", u.uid), { ...data, ...changes });
       await deleteDoc(doc(db, "users", u.id));
     } else {
-      await updateDoc(doc(db, "users", id), { status });
+      await updateDoc(doc(db, "users", id), changes);
     }
     await loadUsers();
   };
+
+  const setStatus = (id: string, status: "approved" | "revoked") => updateUser(id, { status });
+  const setRole = (id: string, role: string) => updateUser(id, { role });
 
   const approveUser = (id: string) => setStatus(id, "approved");
   const revokeUser = (id: string) => setStatus(id, "revoked");
@@ -138,6 +141,19 @@ export default function AdminPage() {
                 <div>
                   <p className="font-medium">{u.name || "No Name"}</p>
                   <p className="text-sm text-gray-500">{u.email} • approved</p>
+                  {u.uid === profile?.uid ? (
+                    <p className="text-xs text-gray-500 mt-1">Role: {u.role}</p>
+                  ) : (
+                    <select
+                      value={u.role || "teacher"}
+                      onChange={e => setRole(u.id, e.target.value)}
+                      className="mt-1 border rounded px-2 py-1 text-xs"
+                    >
+                      <option value="teacher">Teacher</option>
+                      <option value="bursar">Bursar (fees)</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                  )}
                 </div>
                 {u.uid === profile?.uid ? (
                   <span className="text-xs text-gray-500">You</span>

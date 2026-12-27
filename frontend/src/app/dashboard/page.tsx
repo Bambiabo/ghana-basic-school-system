@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
-import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
+import { useAuthGuard, isAdmin, canManageFees } from "@/lib/useAuthGuard";
 import Link from "next/link";
 import { SCHOOL } from "@/lib/school";
 
@@ -50,6 +50,12 @@ export default function DashboardPage() {
           <div className="text-3xl mb-2">📄</div>
           <p className="font-semibold">Reports</p>
         </Link>
+        {canManageFees(profile) && (
+        <Link href="/fees" className="bg-white p-6 rounded-xl shadow text-center col-span-2">
+          <div className="text-3xl mb-2">💰</div>
+          <p className="font-semibold">School Fees</p>
+        </Link>
+        )}
         {isAdmin(profile) && (
         <Link href="/admin" className="bg-white p-6 rounded-xl shadow text-center col-span-2">
           <div className="text-3xl mb-2">⚙️</div>

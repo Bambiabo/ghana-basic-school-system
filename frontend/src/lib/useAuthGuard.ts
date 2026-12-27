@@ -46,12 +46,17 @@ export function isAdmin(profile: UserProfile | null) {
   return isApproved(profile) && profile!.role === "admin";
 }
 
+/** Admins and bursars can manage school fees. */
+export function canManageFees(profile: UserProfile | null) {
+  return isApproved(profile) && (profile!.role === "admin" || profile!.role === "bursar");
+}
+
 /**
  * Guards a page: only signed-in, admin-approved users may stay.
- * Pass { requireAdmin: true } for admin-only pages.
+ * Pass { requireAdmin: true } for admin-only pages, { requireFees: true } for fees pages.
  */
-export function useAuthGuard(options: { requireAdmin?: boolean } = {}) {
-  const { requireAdmin = false } = options;
+export function useAuthGuard(options: { requireAdmin?: boolean; requireFees?: boolean } = {}) {
+  const { requireAdmin = false, requireFees = false } = options;
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -69,7 +74,7 @@ export function useAuthGuard(options: { requireAdmin?: boolean } = {}) {
         router.replace("/login?status=pending");
         return;
       }
-      if (requireAdmin && !isAdmin(p)) {
+      if ((requireAdmin && !isAdmin(p)) || (requireFees && !canManageFees(p))) {
         router.replace("/dashboard");
         return;
       }
@@ -78,7 +83,7 @@ export function useAuthGuard(options: { requireAdmin?: boolean } = {}) {
       setReady(true);
     });
     return () => unsubscribe();
-  }, [router, requireAdmin]);
+  }, [router, requireAdmin, requireFees]);
 
   return { user, profile, ready };
 }

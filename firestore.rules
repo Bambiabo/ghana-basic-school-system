@@ -21,6 +21,9 @@ service cloud.firestore {
     function isAdmin() {
       return approved() && get(profilePath()).data.role == 'admin';
     }
+    function canManageFees() {
+      return approved() && get(profilePath()).data.role in ['admin', 'bursar'];
+    }
 
     // Staff profiles, stored at users/{uid}
     match /users/{userId} {
@@ -49,6 +52,30 @@ service cloud.firestore {
     }
     match /comments/{docId} {
       allow read, write: if approved();
+    }
+
+    // School fees (admins and bursars only)
+    match /feeStructures/{docId} {
+      allow read: if canManageFees();
+      allow write: if isAdmin();
+    }
+    match /studentFees/{docId} {
+      allow read, write: if canManageFees();
+    }
+    match /payments/{docId} {
+      allow read: if canManageFees();
+      // Payments are recorded by the signed-in staff member and start un-voided.
+      allow create: if canManageFees()
+        && request.resource.data.recordedBy == request.auth.uid
+        && request.resource.data.voided == false
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0;
+      // Only an admin can void a payment, and only the void fields may change.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voided', 'voidReason', 'voidedAt'])
+        && request.resource.data.voided == true;
+      // Payments are never deleted, keeping a full audit trail.
+      allow delete: if false;
     }
 
     // Everything else is closed.

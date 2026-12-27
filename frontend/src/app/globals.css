@@ -24,3 +24,22 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Print only the fee receipt when "Print Receipt" is used */
+@media print {
+  body.printing-receipt * {
+    visibility: hidden;
+  }
+  body.printing-receipt .receipt-print,
+  body.printing-receipt .receipt-print * {
+    visibility: visible;
+  }
+  body.printing-receipt .receipt-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-width: 420px;
+    padding: 16px;
+  }
+}
