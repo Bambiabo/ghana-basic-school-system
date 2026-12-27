@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { SCHOOL } from "@/lib/school";
 import { signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { getUserProfile } from "@/lib/useAuthGuard";
 import { auth } from "@/lib/firebase";
@@ -60,12 +61,13 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-green-800 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-indigo-900 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8">
         <div className="text-center mb-8">
-          <div className="text-4xl mb-2">🏫</div>
-          <h1 className="text-2xl font-bold text-gray-800">Ghana Basic School</h1>
-          <p className="text-gray-500 mt-1">School Management System</p>
+          <img src={SCHOOL.logo} alt={`${SCHOOL.name} crest`} className="w-24 h-24 mx-auto mb-3" />
+          <h1 className="text-2xl font-bold text-gray-800">{SCHOOL.name}</h1>
+          <p className="text-gray-500 mt-1">{SCHOOL.location}</p>
+          <p className="text-xs italic text-orange-600 mt-1">{SCHOOL.motto}</p>
         </div>
 
         {error && (
@@ -100,17 +102,17 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-green-700 text-white font-semibold py-3 rounded-lg hover:bg-green-800 disabled:opacity-50"
+            className="w-full bg-indigo-800 text-white font-semibold py-3 rounded-lg hover:bg-indigo-900 disabled:opacity-50"
           >
             {loading ? "Logging in..." : "Login"}
           </button>
         </form>
 
         <p className="text-center text-sm text-gray-600 mt-6">
-          <Link href="/forgot-password" className="text-green-700 hover:underline">Forgot Password?</Link>
+          <Link href="/forgot-password" className="text-indigo-800 hover:underline">Forgot Password?</Link>
         </p>
         <p className="text-center text-sm text-gray-600 mt-2">
-          Don't have an account? <Link href="/register" className="text-green-700 hover:underline">Register</Link>
+          Don't have an account? <Link href="/register" className="text-indigo-800 hover:underline">Register</Link>
         </p>
       </div>
     </div>

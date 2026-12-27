@@ -87,7 +87,7 @@ export default function StudentsPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="bg-green-800 text-white p-4 flex justify-between items-center">
+      <div className="bg-indigo-900 text-white p-4 flex justify-between items-center">
         <h1 className="text-xl font-bold">Students</h1>
         <Link href="/dashboard" className="text-sm">← Back</Link>
       </div>
@@ -114,7 +114,7 @@ export default function StudentsPage() {
           </select>
           <button
             onClick={() => setShowForm(!showForm)}
-            className="bg-green-700 text-white px-4 py-2 rounded-lg"
+            className="bg-indigo-800 text-white px-4 py-2 rounded-lg"
           >
             {showForm ? "Cancel" : "+ Add Student"}
           </button>
@@ -136,7 +136,7 @@ export default function StudentsPage() {
             <input type="date" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} className="border rounded-lg px-3 py-2" />
             <input type="text" placeholder="Guardian Name" value={form.guardianName} onChange={(e) => setForm({ ...form, guardianName: e.target.value })} className="border rounded-lg px-3 py-2" />
             <input type="tel" placeholder="Guardian Phone" value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} className="border rounded-lg px-3 py-2" />
-            <button type="submit" className="bg-green-700 text-white py-2 rounded-lg md:col-span-2">Save Student</button>
+            <button type="submit" className="bg-indigo-800 text-white py-2 rounded-lg md:col-span-2">Save Student</button>
           </form>
         )}
 

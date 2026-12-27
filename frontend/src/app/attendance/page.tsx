@@ -58,7 +58,7 @@ export default function AttendancePage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="bg-green-800 text-white p-4 flex justify-between items-center">
+      <div className="bg-indigo-900 text-white p-4 flex justify-between items-center">
         <h1 className="text-xl font-bold">Attendance</h1>
         <Link href="/dashboard" className="text-sm">← Back</Link>
       </div>
@@ -114,7 +114,7 @@ export default function AttendancePage() {
 
         <button
           onClick={saveAttendance}
-          className="mt-4 w-full bg-green-700 text-white py-3 rounded-lg font-semibold"
+          className="mt-4 w-full bg-indigo-800 text-white py-3 rounded-lg font-semibold"
         >
           Save Attendance
         </button>

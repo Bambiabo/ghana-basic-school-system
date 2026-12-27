@@ -83,7 +83,7 @@ export default function AdminPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="bg-green-800 text-white p-4 flex justify-between items-center">
+      <div className="bg-indigo-900 text-white p-4 flex justify-between items-center">
         <h1 className="text-xl font-bold">Admin Panel</h1>
         <Link href="/dashboard" className="text-sm">← Back to Dashboard</Link>
       </div>

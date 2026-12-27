@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { SCHOOL } from "@/lib/school";
 import { sendPasswordResetEmail } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 
@@ -38,10 +39,12 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-800 to-green-900 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-gradient-to-br from-indigo-900 to-indigo-950 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md">
         <div className="text-center mb-6">
+          <img src={SCHOOL.logo} alt={`${SCHOOL.name} crest`} className="w-24 h-24 mx-auto mb-3" />
           <h1 className="text-2xl font-bold text-gray-800">Reset Password</h1>
+          <p className="text-gray-500 mt-1">{SCHOOL.name}</p>
         </div>
 
         {sent ? (
@@ -50,7 +53,7 @@ export default function ForgotPasswordPage() {
               If an account exists for <strong>{email}</strong>, a password reset link has been sent.
               Check your inbox (and spam folder), then follow the link to choose a new password.
             </p>
-            <Link href="/login" className="bg-green-700 text-white px-6 py-2 rounded-lg inline-block">
+            <Link href="/login" className="bg-indigo-800 text-white px-6 py-2 rounded-lg inline-block">
               Back to Login
             </Link>
           </div>
@@ -72,13 +75,13 @@ export default function ForgotPasswordPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-green-700 text-white font-semibold py-3 rounded-lg hover:bg-green-800 disabled:opacity-50"
+                className="w-full bg-indigo-800 text-white font-semibold py-3 rounded-lg hover:bg-indigo-900 disabled:opacity-50"
               >
                 {loading ? "Sending..." : "Send Reset Link"}
               </button>
             </form>
             <p className="text-center text-sm text-gray-600 mt-6">
-              <Link href="/login" className="text-green-700 hover:underline">Back to Login</Link>
+              <Link href="/login" className="text-indigo-800 hover:underline">Back to Login</Link>
             </p>
           </>
         )}

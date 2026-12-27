@@ -121,7 +121,7 @@ export default function ScoresPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="bg-green-800 text-white p-4 flex justify-between items-center">
+      <div className="bg-indigo-900 text-white p-4 flex justify-between items-center">
         <h1 className="text-xl font-bold">Enter Scores</h1>
         <Link href="/dashboard" className="text-sm">← Back</Link>
       </div>
@@ -202,7 +202,7 @@ export default function ScoresPage() {
         <button
           onClick={saveScores}
           disabled={saving || students.length === 0}
-          className="mt-4 w-full bg-green-700 text-white py-3 rounded-lg font-semibold disabled:opacity-50"
+          className="mt-4 w-full bg-indigo-800 text-white py-3 rounded-lg font-semibold disabled:opacity-50"
         >
           {saving ? "Saving..." : "Save Scores"}
         </button>

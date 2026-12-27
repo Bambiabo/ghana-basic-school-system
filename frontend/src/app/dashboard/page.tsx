@@ -5,6 +5,7 @@ import { signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import Link from "next/link";
+import { SCHOOL } from "@/lib/school";
 
 export default function DashboardPage() {
   const { user, profile, ready } = useAuthGuard();
@@ -19,10 +20,13 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="bg-green-800 text-white p-4 flex justify-between items-center">
-        <div>
-          <h1 className="text-xl font-bold">Dashboard</h1>
-          <p className="text-green-200 text-sm">{profile?.name || user.email}{profile?.role ? ` • ${profile.role}` : ""}</p>
+      <div className="bg-indigo-900 text-white p-4 flex justify-between items-center">
+        <div className="flex items-center gap-3">
+          <img src={SCHOOL.logo} alt="" className="w-12 h-12 bg-white rounded-full" />
+          <div>
+          <h1 className="text-xl font-bold">{SCHOOL.name}</h1>
+          <p className="text-indigo-200 text-sm">{profile?.name || user.email}{profile?.role ? ` • ${profile.role}` : ""}</p>
+          </div>
         </div>
         <button onClick={handleLogout} className="bg-red-600 px-3 py-1 rounded text-sm">
           Logout

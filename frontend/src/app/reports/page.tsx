@@ -5,6 +5,7 @@ import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, getDocs, query, where, addDoc, updateDoc, doc } from "firebase/firestore";
 import Link from "next/link";
+import { SCHOOL } from "@/lib/school";
 
 const TEACHER_REMARKS = [
   "Excellent performance. Keep it up.",
@@ -215,7 +216,7 @@ export default function ReportsPage() {
 
   return (
     <div className="min-h-screen bg-gray-100">
-      <div className="bg-green-800 text-white p-4 flex justify-between items-center print:hidden">
+      <div className="bg-indigo-900 text-white p-4 flex justify-between items-center print:hidden">
         <h1 className="text-xl font-bold">Terminal Reports</h1>
         <Link href="/dashboard" className="text-sm">← Back</Link>
       </div>
@@ -245,7 +246,7 @@ export default function ReportsPage() {
                     <p className="text-sm text-gray-500">{s.class} • {s.admissionNumber}</p>
                   </div>
                 </div>
-                <button onClick={() => viewReport(s)} className="bg-green-700 text-white px-3 py-1 rounded text-sm">
+                <button onClick={() => viewReport(s)} className="bg-indigo-800 text-white px-3 py-1 rounded text-sm">
                   View Report
                 </button>
               </div>
@@ -254,21 +255,23 @@ export default function ReportsPage() {
         ) : (
           <div className="bg-white shadow-lg border border-gray-300 p-8 print:shadow-none print:border-0">
             {/* Header */}
-            <div className="text-center border-b-4 border-green-800 pb-4 mb-6">
+            <div className="text-center border-b-4 border-indigo-900 pb-4 mb-6">
               <div className="flex justify-center items-center gap-3 mb-2">
-                <div className="w-12 h-12 bg-green-800 rounded-full flex items-center justify-center text-white text-2xl">🏫</div>
+                <img src={SCHOOL.logo} alt={`${SCHOOL.name} crest`} className="w-20 h-20" />
                 <div>
-                  <h1 className="text-2xl font-bold text-green-900 tracking-wide">GHANA BASIC SCHOOL</h1>
-                  <p className="text-sm text-gray-600">Excellence in Education</p>
+                  <h1 className="text-2xl font-bold text-indigo-950 tracking-wide uppercase">{SCHOOL.name}</h1>
+                  <p className="text-sm text-gray-700">{SCHOOL.location}</p>
+                  <p className="text-xs text-gray-600">Tel: {SCHOOL.phones.join(" / ")} • {SCHOOL.email}</p>
+                  <p className="text-sm italic text-orange-600">{SCHOOL.motto}</p>
                 </div>
               </div>
               <h2 className="text-lg font-semibold mt-3 text-gray-800">TERMINAL REPORT CARD</h2>
-              <p className="text-sm font-medium text-green-800 mt-1">{term} • Academic Year 2025/2026</p>
+              <p className="text-sm font-medium text-indigo-900 mt-1">{term} • Academic Year {SCHOOL.academicYear}</p>
             </div>
 
             {/* Student Info */}
             <div className="flex gap-6 mb-6">
-              <div className="w-32 h-40 border-2 border-green-800 flex items-center justify-center bg-gray-50 overflow-hidden">
+              <div className="w-32 h-40 border-2 border-indigo-900 flex items-center justify-center bg-gray-50 overflow-hidden">
                 {photoUrl ? (
                   <img src={photoUrl} alt="Passport" className="w-full h-full object-cover" />
                 ) : (
@@ -289,7 +292,7 @@ export default function ReportsPage() {
               <label className="text-sm font-medium text-gray-700">Upload Passport Photo</label>
               <div className="flex gap-2 mt-1 items-center">
                 <input type="file" accept="image/*" onChange={handlePhotoUpload} className="text-sm" />
-                <button onClick={savePhoto} disabled={savingPhoto || !photoUrl} className="bg-green-700 text-white px-3 py-1.5 rounded text-sm disabled:opacity-50">
+                <button onClick={savePhoto} disabled={savingPhoto || !photoUrl} className="bg-indigo-800 text-white px-3 py-1.5 rounded text-sm disabled:opacity-50">
                   {savingPhoto ? "Saving..." : "Save Photo"}
                 </button>
               </div>
@@ -298,15 +301,15 @@ export default function ReportsPage() {
             {/* Scores Table */}
             <table className="w-full text-sm border-collapse mb-6">
               <thead>
-                <tr className="bg-green-800 text-white">
-                  <th className="border border-green-900 p-2 text-left">Subject</th>
-                  <th className="border border-green-900 p-2">CAT 1</th>
-                  <th className="border border-green-900 p-2">CAT 2</th>
-                  <th className="border border-green-900 p-2">Project</th>
-                  <th className="border border-green-900 p-2">Exam</th>
-                  <th className="border border-green-900 p-2">Total</th>
-                  <th className="border border-green-900 p-2">Grade</th>
-                  <th className="border border-green-900 p-2">Remark</th>
+                <tr className="bg-indigo-900 text-white">
+                  <th className="border border-indigo-950 p-2 text-left">Subject</th>
+                  <th className="border border-indigo-950 p-2">CAT 1</th>
+                  <th className="border border-indigo-950 p-2">CAT 2</th>
+                  <th className="border border-indigo-950 p-2">Project</th>
+                  <th className="border border-indigo-950 p-2">Exam</th>
+                  <th className="border border-indigo-950 p-2">Total</th>
+                  <th className="border border-indigo-950 p-2">Grade</th>
+                  <th className="border border-indigo-950 p-2">Remark</th>
                 </tr>
               </thead>
               <tbody>
@@ -335,7 +338,7 @@ export default function ReportsPage() {
                           <input type="number" value={s.exam || ""} onChange={(e) => updateScoreField(s.id, "exam", e.target.value)} className="w-12 border rounded px-1 text-center print:border-0 print:bg-transparent" />
                         </td>
                         <td className="border border-gray-300 p-2 text-center font-semibold">{total}</td>
-                        <td className="border border-gray-300 p-2 text-center font-bold text-green-800">{getGrade(total)}</td>
+                        <td className="border border-gray-300 p-2 text-center font-bold text-indigo-900">{getGrade(total)}</td>
                         <td className="border border-gray-300 p-2 text-center text-xs">{getRemark(total)}</td>
                       </tr>
                     );
@@ -346,7 +349,7 @@ export default function ReportsPage() {
 
             {/* Remarks */}
             <div className="mb-4">
-              <p className="font-semibold text-sm text-green-900 mb-1">Class Teacher’s Remarks</p>
+              <p className="font-semibold text-sm text-indigo-950 mb-1">Class Teacher’s Remarks</p>
               <select onChange={(e) => setTeacherComment(e.target.value)} className="w-full border rounded px-3 py-2 text-sm mb-2 print:hidden">
                 <option value="">— Select a standard remark —</option>
                 {TEACHER_REMARKS.map(r => <option key={r} value={r}>{r}</option>)}
@@ -358,7 +361,7 @@ export default function ReportsPage() {
             </div>
 
             <div className="mb-8">
-              <p className="font-semibold text-sm text-green-900 mb-1">Headteacher’s Remarks</p>
+              <p className="font-semibold text-sm text-indigo-950 mb-1">Headteacher’s Remarks</p>
               <select onChange={(e) => setHeadComment(e.target.value)} className="w-full border rounded px-3 py-2 text-sm mb-2 print:hidden">
                 <option value="">— Select a standard remark —</option>
                 {HEAD_REMARKS.map(r => <option key={r} value={r}>{r}</option>)}
@@ -384,7 +387,7 @@ export default function ReportsPage() {
             <div className="flex gap-3 flex-wrap mt-8 print:hidden">
               <button onClick={saveScores} className="bg-blue-600 text-white px-4 py-2 rounded text-sm">Save Score Changes</button>
               <button onClick={saveComments} className="bg-indigo-600 text-white px-4 py-2 rounded text-sm">Save Comments</button>
-              <button onClick={() => window.print()} className="bg-green-700 text-white px-4 py-2 rounded text-sm">Print Report</button>
+              <button onClick={() => window.print()} className="bg-indigo-800 text-white px-4 py-2 rounded text-sm">Print Report</button>
               <button onClick={() => setSelectedStudent(null)} className="bg-gray-600 text-white px-4 py-2 rounded text-sm">Back to List</button>
             </div>
           </div>

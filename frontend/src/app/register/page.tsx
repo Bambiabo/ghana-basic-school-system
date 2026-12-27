@@ -5,6 +5,7 @@ import { createUserWithEmailAndPassword, sendEmailVerification, signOut } from "
 import { auth, db } from "@/lib/firebase";
 import { doc, setDoc } from "firebase/firestore";
 import Link from "next/link";
+import { SCHOOL } from "@/lib/school";
 
 export default function RegisterPage() {
   const [name, setName] = useState("");
@@ -52,14 +53,14 @@ export default function RegisterPage() {
 
   if (success) {
     return (
-      <div className="min-h-screen bg-green-800 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-indigo-900 flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8 text-center">
           <div className="text-5xl mb-4">✅</div>
           <h2 className="text-xl font-bold mb-2">Account Created</h2>
           <p className="text-gray-600 mb-4">
             Please check your email to verify your address. The school admin must approve your account before you can log in.
           </p>
-          <Link href="/login" className="bg-green-700 text-white px-6 py-2 rounded-lg inline-block">
+          <Link href="/login" className="bg-indigo-800 text-white px-6 py-2 rounded-lg inline-block">
             Go to Login
           </Link>
         </div>
@@ -68,12 +69,12 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="min-h-screen bg-green-800 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-indigo-900 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8">
         <div className="text-center mb-8">
-          <div className="text-4xl mb-2">🏫</div>
+          <img src={SCHOOL.logo} alt={`${SCHOOL.name} crest`} className="w-24 h-24 mx-auto mb-3" />
           <h1 className="text-2xl font-bold text-gray-800">Create Account</h1>
-          <p className="text-gray-500 mt-1">Ghana Basic School System</p>
+          <p className="text-gray-500 mt-1">{SCHOOL.name}</p>
         </div>
 
         {error && (
@@ -95,13 +96,13 @@ export default function RegisterPage() {
             <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
             <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} className="w-full border rounded-lg px-4 py-3" placeholder="••••••••" />
           </div>
-          <button type="submit" disabled={loading} className="w-full bg-green-700 text-white font-semibold py-3 rounded-lg hover:bg-green-800 disabled:opacity-50">
+          <button type="submit" disabled={loading} className="w-full bg-indigo-800 text-white font-semibold py-3 rounded-lg hover:bg-indigo-900 disabled:opacity-50">
             {loading ? "Creating Account..." : "Create Account"}
           </button>
         </form>
 
         <p className="text-center text-sm text-gray-600 mt-6">
-          Already have an account? <Link href="/login" className="text-green-700 hover:underline">Login</Link>
+          Already have an account? <Link href="/login" className="text-indigo-800 hover:underline">Login</Link>
         </p>
       </div>
     </div>
