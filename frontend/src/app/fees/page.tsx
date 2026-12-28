@@ -14,13 +14,8 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
-import { SCHOOL } from "@/lib/school";
+import { SCHOOL, CLASSES } from "@/lib/school";
 
-const CLASSES = [
-  "KG 1", "KG 2",
-  "Basic 1", "Basic 2", "Basic 3", "Basic 4", "Basic 5", "Basic 6",
-  "JHS 1", "JHS 2", "JHS 3",
-];
 const TERMS = ["Term 1", "Term 2", "Term 3"];
 const METHODS = ["Cash", "Mobile Money", "Bank Deposit", "Cheque"];
 

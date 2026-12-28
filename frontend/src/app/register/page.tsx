@@ -5,7 +5,7 @@ import { createUserWithEmailAndPassword, sendEmailVerification, signOut } from "
 import { auth, db } from "@/lib/firebase";
 import { doc, setDoc } from "firebase/firestore";
 import Link from "next/link";
-import { SCHOOL } from "@/lib/school";
+import { SCHOOL, ADMIN_EMAILS } from "@/lib/school";
 
 export default function RegisterPage() {
   const [name, setName] = useState("");
@@ -14,6 +14,7 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [registeredAsAdmin, setRegisteredAsAdmin] = useState(false);
   
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,22 +22,25 @@ export default function RegisterPage() {
     setError("");
 
     try {
-      const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const cleanEmail = email.trim();
+      const isAdminEmail = ADMIN_EMAILS.some(a => a.trim().toLowerCase() === cleanEmail.toLowerCase());
+      const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
       const user = userCredential.user;
 
-      // Every new account starts as a pending teacher. The school admin
-      // must approve it before it can be used.
+      // Designated admin emails get instant approved admin status.
+      // Other accounts start as pending teachers awaiting admin approval.
       await setDoc(doc(db, "users", user.uid), {
         uid: user.uid,
         name: name.trim(),
-        email: email.trim(),
-        role: "teacher",
-        status: "pending",
+        email: cleanEmail,
+        role: isAdminEmail ? "admin" : "teacher",
+        status: isAdminEmail ? "approved" : "pending",
         createdAt: new Date().toISOString()
       });
       await sendEmailVerification(user);
 
       await signOut(auth);
+      setRegisteredAsAdmin(isAdminEmail);
       setSuccess(true);
     } catch (err: any) {
       if (err.code === "auth/email-already-in-use") {
@@ -58,7 +62,9 @@ export default function RegisterPage() {
           <div className="text-5xl mb-4">✅</div>
           <h2 className="text-xl font-bold mb-2">Account Created</h2>
           <p className="text-gray-600 mb-4">
-            Please check your email to verify your address. The school admin must approve your account before you can log in.
+            {registeredAsAdmin
+              ? "Your administrator account has been created and approved. You can now log in directly."
+              : "Please check your email to verify your address. The school admin must approve your account before you can log in."}
           </p>
           <Link href="/login" className="bg-indigo-800 text-white px-6 py-2 rounded-lg inline-block">
             Go to Login

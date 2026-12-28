@@ -5,30 +5,25 @@ import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, addDoc, getDocs, query, where, updateDoc, doc } from "firebase/firestore";
 import Link from "next/link";
-
-const SUBJECTS = [
-  "English Language",
-  "Mathematics",
-  "Integrated Science",
-  "Social Studies",
-  "Religious and Moral Education (RME)",
-  "Ghanaian Language",
-  "Creative Arts",
-  "Our World Our People (OWOP)",
-  "Computing",
-  "French",
-  "Physical Education",
-  "Career Technology"
-];
+import { CLASSES, getSubjectsForClass } from "@/lib/school";
 
 export default function ScoresPage() {
   const [students, setStudents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedClass, setSelectedClass] = useState("Basic 1");
-  const [subject, setSubject] = useState("English Language");
+  const [selectedClass, setSelectedClass] = useState(CLASSES[0] || "Basic 1");
+  const [subject, setSubject] = useState(getSubjectsForClass(CLASSES[0] || "Basic 1")[0] || "English Language");
   const [term, setTerm] = useState("Term 1");
   const [scores, setScores] = useState<{ [key: string]: { cat1: string; cat2: string; project: string; exam: string; id?: string } }>({});
   const [saving, setSaving] = useState(false);
+
+  const availableSubjects = getSubjectsForClass(selectedClass);
+
+  useEffect(() => {
+    const subs = getSubjectsForClass(selectedClass);
+    if (!subs.includes(subject)) {
+      setSubject(subs[0] || "");
+    }
+  }, [selectedClass]);
 
   const { ready } = useAuthGuard();
 
@@ -131,15 +126,13 @@ export default function ScoresPage() {
           <div>
             <label className="text-sm text-gray-600">Class</label>
             <select value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1">
-              <option>Basic 1</option><option>Basic 2</option><option>Basic 3</option>
-              <option>Basic 4</option><option>Basic 5</option><option>Basic 6</option>
-              <option>JHS 1</option><option>JHS 2</option><option>JHS 3</option>
+              {CLASSES.map(c => <option key={c}>{c}</option>)}
             </select>
           </div>
           <div>
             <label className="text-sm text-gray-600">Subject</label>
             <select value={subject} onChange={(e) => setSubject(e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1">
-              {SUBJECTS.map(sub => <option key={sub}>{sub}</option>)}
+              {availableSubjects.map(sub => <option key={sub}>{sub}</option>)}
             </select>
           </div>
           <div>
@@ -155,9 +148,9 @@ export default function ScoresPage() {
             <thead className="bg-gray-100">
               <tr>
                 <th className="p-3 text-left">Student Name</th>
-                <th className="p-3 text-center">CAT 1<br/><span className="text-xs font-normal">(10)</span></th>
-                <th className="p-3 text-center">CAT 2<br/><span className="text-xs font-normal">(10)</span></th>
-                <th className="p-3 text-center">Project<br/><span className="text-xs font-normal">(10)</span></th>
+                <th className="p-3 text-center">Class Test<br/><span className="text-xs font-normal">(10)</span></th>
+                <th className="p-3 text-center">Exercise<br/><span className="text-xs font-normal">(10)</span></th>
+                <th className="p-3 text-center">Homework<br/><span className="text-xs font-normal">(10)</span></th>
                 <th className="p-3 text-center">Exam<br/><span className="text-xs font-normal">(70)</span></th>
               </tr>
             </thead>

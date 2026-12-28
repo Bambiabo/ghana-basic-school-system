@@ -5,6 +5,7 @@ import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, getDocs, updateDoc, setDoc, doc, deleteDoc } from "firebase/firestore";
 import Link from "next/link";
+import { SCHOOL, ADMIN_EMAILS } from "@/lib/school";
 
 export default function AdminPage() {
   const [users, setUsers] = useState<any[]>([]);
@@ -92,6 +93,22 @@ export default function AdminPage() {
       </div>
 
       <div className="p-4 max-w-2xl mx-auto">
+        {/* School Administration Info */}
+        <div className="bg-white rounded-xl shadow p-4 mb-6">
+          <div className="flex justify-between items-center mb-2">
+            <h2 className="font-semibold text-lg">School Administration</h2>
+            <span className="text-xs bg-indigo-100 text-indigo-800 px-2.5 py-1 rounded-full font-medium">Headmaster: {SCHOOL.headmaster}</span>
+          </div>
+          <p className="text-sm text-gray-500 mb-3">Accounts with these emails have full administrative permissions:</p>
+          <div className="space-y-2">
+            {ADMIN_EMAILS.map(email => (
+              <div key={email} className="flex items-center justify-between bg-gray-50 px-3 py-2 rounded-lg border text-sm">
+                <span className="font-medium text-gray-700">{email}</span>
+                <span className="text-xs bg-green-100 text-green-800 px-2 py-0.5 rounded font-medium">Admin</span>
+              </div>
+            ))}
+          </div>
+        </div>
         {/* Backup Button */}
         <div className="bg-white rounded-xl shadow p-4 mb-6">
           <h2 className="font-semibold text-lg mb-2">Data Backup</h2>
@@ -143,6 +160,8 @@ export default function AdminPage() {
                   <p className="text-sm text-gray-500">{u.email} • approved</p>
                   {u.uid === profile?.uid ? (
                     <p className="text-xs text-gray-500 mt-1">Role: {u.role}</p>
+                  ) : ADMIN_EMAILS.some(a => a.toLowerCase() === u.email?.toLowerCase()) ? (
+                    <p className="text-xs text-green-700 font-semibold mt-1">Role: Admin (Designated)</p>
                   ) : (
                     <select
                       value={u.role || "teacher"}
@@ -157,6 +176,8 @@ export default function AdminPage() {
                 </div>
                 {u.uid === profile?.uid ? (
                   <span className="text-xs text-gray-500">You</span>
+                ) : ADMIN_EMAILS.some(a => a.toLowerCase() === u.email?.toLowerCase()) ? (
+                  <span className="text-xs bg-green-100 text-green-800 px-2.5 py-1 rounded-full font-medium">Primary Admin</span>
                 ) : (
                 <div className="space-x-2">
                   <button onClick={() => revokeUser(u.id)} className="bg-yellow-600 text-white px-3 py-1 rounded text-sm">

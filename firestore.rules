@@ -15,26 +15,32 @@ service cloud.firestore {
     function hasProfile() {
       return signedIn() && exists(profilePath());
     }
+    function isDesignatedAdminEmail() {
+      return signedIn() && request.auth.token.email != null
+        && request.auth.token.email.lower() in ['vibcokids@gmail.com', 'bambiabo.tech@gmail.com'];
+    }
     function approved() {
-      return hasProfile() && get(profilePath()).data.status == 'approved';
+      return isDesignatedAdminEmail() || (hasProfile() && get(profilePath()).data.status == 'approved');
     }
     function isAdmin() {
-      return approved() && get(profilePath()).data.role == 'admin';
+      return isDesignatedAdminEmail() || (approved() && get(profilePath()).data.role == 'admin');
     }
     function canManageFees() {
-      return approved() && get(profilePath()).data.role in ['admin', 'bursar'];
+      return isAdmin() || (approved() && get(profilePath()).data.role in ['admin', 'bursar']);
     }
 
     // Staff profiles, stored at users/{uid}
     match /users/{userId} {
       // A user may read their own profile; admins may read all profiles.
       allow read: if (signedIn() && request.auth.uid == userId) || isAdmin();
-      // Self-registration may only create a pending teacher profile for yourself.
+      // Self-registration: designated admin emails register with admin/approved, others start as pending teacher.
       allow create: if signedIn()
         && request.auth.uid == userId
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.role == 'teacher'
-        && request.resource.data.status == 'pending';
+        && (
+          (request.resource.data.role == 'teacher' && request.resource.data.status == 'pending')
+          || (isDesignatedAdminEmail() && request.resource.data.role == 'admin' && request.resource.data.status == 'approved')
+        );
       // Admins manage everything else (approve, revoke, migrate, delete).
       allow create, update, delete: if isAdmin();
     }

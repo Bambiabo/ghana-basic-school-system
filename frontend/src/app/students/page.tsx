@@ -5,6 +5,7 @@ import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, addDoc, getDocs, deleteDoc, doc, query, where } from "firebase/firestore";
 import Link from "next/link";
+import { CLASSES } from "@/lib/school";
 
 export default function StudentsPage() {
   const [students, setStudents] = useState<any[]>([]);
@@ -16,7 +17,7 @@ export default function StudentsPage() {
   const [form, setForm] = useState({
     name: "",
     admissionNumber: "",
-    class: "Basic 1",
+    class: CLASSES[0] || "Basic 1",
     gender: "Male",
     dateOfBirth: "",
     guardianName: "",
@@ -67,7 +68,7 @@ export default function StudentsPage() {
     setForm({
       name: "",
       admissionNumber: "",
-      class: "Basic 1",
+      class: CLASSES[0] || "Basic 1",
       gender: "Male",
       dateOfBirth: "",
       guardianName: "",
@@ -108,9 +109,7 @@ export default function StudentsPage() {
             className="border rounded-lg px-3 py-2"
           >
             <option>All</option>
-            <option>Basic 1</option><option>Basic 2</option><option>Basic 3</option>
-            <option>Basic 4</option><option>Basic 5</option><option>Basic 6</option>
-            <option>JHS 1</option><option>JHS 2</option><option>JHS 3</option>
+            {CLASSES.map(c => <option key={c}>{c}</option>)}
           </select>
           <button
             onClick={() => setShowForm(!showForm)}
@@ -126,9 +125,7 @@ export default function StudentsPage() {
             <input type="text" required placeholder="Full Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="border rounded-lg px-3 py-2" />
             <input type="text" required placeholder="Admission Number" value={form.admissionNumber} onChange={(e) => setForm({ ...form, admissionNumber: e.target.value })} className="border rounded-lg px-3 py-2" />
             <select value={form.class} onChange={(e) => setForm({ ...form, class: e.target.value })} className="border rounded-lg px-3 py-2">
-              <option>Basic 1</option><option>Basic 2</option><option>Basic 3</option>
-              <option>Basic 4</option><option>Basic 5</option><option>Basic 6</option>
-              <option>JHS 1</option><option>JHS 2</option><option>JHS 3</option>
+              {CLASSES.map(c => <option key={c}>{c}</option>)}
             </select>
             <select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })} className="border rounded-lg px-3 py-2">
               <option>Male</option><option>Female</option>

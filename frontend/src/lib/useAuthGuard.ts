@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { onAuthStateChanged, signOut, User } from "firebase/auth";
 import { collection, doc, getDoc, getDocs, limit, query, where } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { ADMIN_EMAILS } from "@/lib/school";
 
 export type UserProfile = {
   id: string;
@@ -14,6 +15,12 @@ export type UserProfile = {
   status?: string;
 };
 
+export function isSystemAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const target = email.trim().toLowerCase();
+  return ADMIN_EMAILS.some(a => a.trim().toLowerCase() === target);
+}
+
 /**
  * Loads the Firestore profile for a signed-in user.
  * Profiles are stored at users/{uid}. Older accounts were stored with a random
@@ -22,7 +29,13 @@ export type UserProfile = {
 export async function getUserProfile(user: User): Promise<UserProfile | null> {
   try {
     const snap = await getDoc(doc(db, "users", user.uid));
-    if (snap.exists()) return { id: snap.id, ...(snap.data() as Omit<UserProfile, "id">) };
+    if (snap.exists()) {
+      const data = snap.data() as Omit<UserProfile, "id">;
+      if (isSystemAdminEmail(user.email || data.email)) {
+        return { id: snap.id, ...data, role: "admin", status: "approved" };
+      }
+      return { id: snap.id, ...data };
+    }
   } catch {
     // ignore and try the legacy lookup
   }
@@ -30,20 +43,41 @@ export async function getUserProfile(user: User): Promise<UserProfile | null> {
     const legacy = await getDocs(query(collection(db, "users"), where("uid", "==", user.uid), limit(1)));
     if (!legacy.empty) {
       const d = legacy.docs[0];
-      return { id: d.id, ...(d.data() as Omit<UserProfile, "id">) };
+      const data = d.data() as Omit<UserProfile, "id">;
+      if (isSystemAdminEmail(user.email || data.email)) {
+        return { id: d.id, ...data, role: "admin", status: "approved" };
+      }
+      return { id: d.id, ...data };
     }
   } catch {
     // blocked by security rules or not found
   }
+
+  // If user is a designated system admin but has no profile yet, return an approved admin profile
+  if (isSystemAdminEmail(user.email)) {
+    return {
+      id: user.uid,
+      uid: user.uid,
+      name: user.displayName || "Admin",
+      email: user.email || undefined,
+      role: "admin",
+      status: "approved",
+    };
+  }
+
   return null;
 }
 
 export function isApproved(profile: UserProfile | null) {
-  return !!profile && profile.status === "approved";
+  if (!profile) return false;
+  if (isSystemAdminEmail(profile.email)) return true;
+  return profile.status === "approved";
 }
 
 export function isAdmin(profile: UserProfile | null) {
-  return isApproved(profile) && profile!.role === "admin";
+  if (!profile) return false;
+  if (isSystemAdminEmail(profile.email)) return true;
+  return isApproved(profile) && profile.role === "admin";
 }
 
 /** Admins and bursars can manage school fees. */

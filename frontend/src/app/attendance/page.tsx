@@ -5,11 +5,12 @@ import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, addDoc, getDocs, query, where } from "firebase/firestore";
 import Link from "next/link";
+import { CLASSES } from "@/lib/school";
 
 export default function AttendancePage() {
   const [students, setStudents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedClass, setSelectedClass] = useState("Basic 1");
+  const [selectedClass, setSelectedClass] = useState(CLASSES[0] || "Basic 1");
   const [attendance, setAttendance] = useState<{ [key: string]: string }>({});
 
   const { ready } = useAuthGuard();
@@ -70,15 +71,7 @@ export default function AttendancePage() {
             onChange={(e) => setSelectedClass(e.target.value)}
             className="border rounded-lg px-3 py-2 w-full"
           >
-            <option>Basic 1</option>
-            <option>Basic 2</option>
-            <option>Basic 3</option>
-            <option>Basic 4</option>
-            <option>Basic 5</option>
-            <option>Basic 6</option>
-            <option>JHS 1</option>
-            <option>JHS 2</option>
-            <option>JHS 3</option>
+            {CLASSES.map(c => <option key={c}>{c}</option>)}
           </select>
         </div>
 

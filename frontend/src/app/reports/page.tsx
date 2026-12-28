@@ -5,7 +5,7 @@ import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, getDocs, query, where, addDoc, updateDoc, doc } from "firebase/firestore";
 import Link from "next/link";
-import { SCHOOL } from "@/lib/school";
+import { SCHOOL, CLASSES, getGrade, getRemark, GRADING_SCALE } from "@/lib/school";
 
 const TEACHER_REMARKS = [
   "Excellent performance. Keep it up.",
@@ -36,7 +36,7 @@ const HEAD_REMARKS = [
 export default function ReportsPage() {
   const [students, setStudents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedClass, setSelectedClass] = useState("Basic 1");
+  const [selectedClass, setSelectedClass] = useState(CLASSES[0] || "Basic 1");
   const [term, setTerm] = useState("Term 1");
   const [selectedStudent, setSelectedStudent] = useState<any>(null);
   const [scores, setScores] = useState<any[]>([]);
@@ -191,27 +191,6 @@ export default function ReportsPage() {
   const calculateTotal = (s: any) =>
     (Number(s.cat1) || 0) + (Number(s.cat2) || 0) + (Number(s.project) || 0) + (Number(s.exam) || 0);
 
-  const getGrade = (t: number) => {
-    if (t >= 80) return "A1";
-    if (t >= 75) return "B2";
-    if (t >= 70) return "B3";
-    if (t >= 65) return "C4";
-    if (t >= 60) return "C5";
-    if (t >= 55) return "C6";
-    if (t >= 50) return "D7";
-    if (t >= 45) return "E8";
-    return "F9";
-  };
-
-  const getRemark = (t: number) => {
-    if (t >= 80) return "Excellent";
-    if (t >= 70) return "Very Good";
-    if (t >= 60) return "Good";
-    if (t >= 50) return "Credit";
-    if (t >= 45) return "Pass";
-    return "Fail";
-  };
-
   if (loading) return <div className="p-8 text-center">Loading...</div>;
 
   return (
@@ -226,9 +205,7 @@ export default function ReportsPage() {
           <>
             <div className="bg-white p-4 rounded-xl shadow mb-4 flex gap-3">
               <select value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)} className="border rounded-lg px-3 py-2 flex-1">
-                <option>Basic 1</option><option>Basic 2</option><option>Basic 3</option>
-                <option>Basic 4</option><option>Basic 5</option><option>Basic 6</option>
-                <option>JHS 1</option><option>JHS 2</option><option>JHS 3</option>
+                {CLASSES.map(c => <option key={c}>{c}</option>)}
               </select>
               <select value={term} onChange={(e) => setTerm(e.target.value)} className="border rounded-lg px-3 py-2">
                 <option>Term 1</option><option>Term 2</option><option>Term 3</option>
@@ -299,17 +276,17 @@ export default function ReportsPage() {
             </div>
 
             {/* Scores Table */}
-            <table className="w-full text-sm border-collapse mb-6">
+            <table className="w-full text-sm border-collapse mb-4">
               <thead>
                 <tr className="bg-indigo-900 text-white">
                   <th className="border border-indigo-950 p-2 text-left">Subject</th>
-                  <th className="border border-indigo-950 p-2">CAT 1</th>
-                  <th className="border border-indigo-950 p-2">CAT 2</th>
-                  <th className="border border-indigo-950 p-2">Project</th>
-                  <th className="border border-indigo-950 p-2">Exam</th>
-                  <th className="border border-indigo-950 p-2">Total</th>
-                  <th className="border border-indigo-950 p-2">Grade</th>
-                  <th className="border border-indigo-950 p-2">Remark</th>
+                  <th className="border border-indigo-950 p-2 text-center">Class Test<br/><span className="text-[10px] font-normal">(10)</span></th>
+                  <th className="border border-indigo-950 p-2 text-center">Exercise<br/><span className="text-[10px] font-normal">(10)</span></th>
+                  <th className="border border-indigo-950 p-2 text-center">Homework<br/><span className="text-[10px] font-normal">(10)</span></th>
+                  <th className="border border-indigo-950 p-2 text-center">Exam<br/><span className="text-[10px] font-normal">(70)</span></th>
+                  <th className="border border-indigo-950 p-2 text-center">Total<br/><span className="text-[10px] font-normal">(100)</span></th>
+                  <th className="border border-indigo-950 p-2 text-center">Grade</th>
+                  <th className="border border-indigo-950 p-2 text-center">Remark</th>
                 </tr>
               </thead>
               <tbody>
@@ -347,6 +324,22 @@ export default function ReportsPage() {
               </tbody>
             </table>
 
+            {/* Grading Scale Key */}
+            <div className="mb-6 p-3 bg-gray-50 border border-gray-200 rounded text-xs">
+              <div className="flex justify-between items-center mb-1 text-gray-700 font-semibold">
+                <span>Assessment: Class Test, Exercise & Homework (30%) + Examination (70%) = 100%</span>
+                <span>Grading Scale</span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
+                {GRADING_SCALE.map(g => (
+                  <div key={g.grade} className="bg-white p-1 rounded border border-gray-200">
+                    <span className="font-bold text-indigo-900">{g.grade}</span> ({g.min}{g.max < 100 ? `-${g.max}` : "-100"})
+                    <span className="block text-[11px] text-gray-600">{g.remark}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             {/* Remarks */}
             <div className="mb-4">
               <p className="font-semibold text-sm text-indigo-950 mb-1">Class Teacher’s Remarks</p>
@@ -380,7 +373,8 @@ export default function ReportsPage() {
               </div>
               <div className="text-center">
                 <div className="border-b-2 border-gray-800 w-48 mb-1"></div>
-                <p className="font-medium">Headteacher</p>
+                <p className="font-bold text-gray-900">{SCHOOL.headmaster}</p>
+                <p className="font-medium text-xs text-gray-600">Headmaster</p>
               </div>
             </div>
 
