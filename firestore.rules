@@ -28,6 +28,34 @@ service cloud.firestore {
     function canManageFees() {
       return isAdmin() || (approved() && get(profilePath()).data.role in ['admin', 'bursar']);
     }
+    function validAssessment(data) {
+      return data.classScore is number
+        && data.classScore >= 0
+        && data.classScore <= 30
+        && data.examScore is number
+        && data.examScore >= 0
+        && data.examScore <= 70
+        && data.classScore + data.examScore <= 100;
+    }
+    function validLegacyScoreMigration() {
+      return !resource.data.keys().hasAny(['classScore', 'examScore'])
+        && resource.data.keys().hasAll(['cat1', 'cat2', 'project', 'exam'])
+        && resource.data.cat1 is number
+        && resource.data.cat1 >= 0
+        && resource.data.cat1 <= 10
+        && resource.data.cat2 is number
+        && resource.data.cat2 >= 0
+        && resource.data.cat2 <= 10
+        && resource.data.project is number
+        && resource.data.project >= 0
+        && resource.data.project <= 10
+        && resource.data.exam is number
+        && resource.data.exam >= 0
+        && resource.data.exam <= 70
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['classScore', 'examScore'])
+        && request.resource.data.classScore == resource.data.cat1 + resource.data.cat2 + resource.data.project
+        && request.resource.data.examScore == resource.data.exam;
+    }
 
     // Staff profiles, stored at users/{uid}
     match /users/{userId} {
@@ -51,7 +79,11 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
     match /scores/{docId} {
-      allow read, write: if approved();
+      allow read: if approved();
+      allow create: if approved() && validAssessment(request.resource.data);
+      allow update: if approved()
+        && (validAssessment(request.resource.data) || validLegacyScoreMigration());
+      allow delete: if approved();
     }
     match /attendance/{docId} {
       allow read, write: if approved();

@@ -1,52 +1,66 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, addDoc, getDocs, query, where } from "firebase/firestore";
 import Link from "next/link";
-import { CLASSES } from "@/lib/school";
+import { CLASSES, SCHOOL } from "@/lib/school";
+
+type Student = { id: string; name: string };
 
 export default function AttendancePage() {
-  const [students, setStudents] = useState<any[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedClass, setSelectedClass] = useState(CLASSES[0] || "Basic 1");
+  const [academicYear, setAcademicYear] = useState(SCHOOL.academicYear);
+  const [term, setTerm] = useState("Term 1");
   const [attendance, setAttendance] = useState<{ [key: string]: string }>({});
 
   const { ready } = useAuthGuard();
 
-  useEffect(() => {
-    if (!ready) return;
-    (async () => {
-      await loadStudents();
-      setLoading(false);
-    })();
-  }, [ready]);
-
-  const loadStudents = async () => {
+  const loadStudents = useCallback(async () => {
     const q = query(collection(db, "students"), where("class", "==", selectedClass));
     const snapshot = await getDocs(q);
-    const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    setStudents(data);
-  };
+    return snapshot.docs.map(d => ({
+      id: d.id,
+      ...(d.data() as Omit<Student, "id">),
+    }));
+  }, [selectedClass]);
 
   useEffect(() => {
-    if (!loading) {
-      loadStudents();
-    }
-  }, [selectedClass]);
+    if (!ready) return;
+    let active = true;
+    void loadStudents()
+      .then((nextStudents) => {
+        if (active) setStudents(nextStudents);
+      })
+      .catch((error: unknown) => {
+        if (active) alert(error instanceof Error ? error.message : "Could not load students.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [ready, loadStudents]);
 
   const markAttendance = (studentId: string, status: string) => {
     setAttendance(prev => ({ ...prev, [studentId]: status }));
   };
 
   const saveAttendance = async () => {
+    if (!academicYear.trim()) {
+      alert("Enter an academic year before saving attendance.");
+      return;
+    }
     const today = new Date().toISOString().split("T")[0];
     for (const student of students) {
       await addDoc(collection(db, "attendance"), {
         studentId: student.id,
         studentName: student.name,
         class: selectedClass,
+        academicYear,
+        term,
         date: today,
         status: attendance[student.id] || "Present",
         createdAt: new Date().toISOString()
@@ -65,14 +79,27 @@ export default function AttendancePage() {
       </div>
 
       <div className="p-4 max-w-2xl mx-auto">
-        <div className="bg-white p-4 rounded-xl shadow mb-4">
-          <select
-            value={selectedClass}
-            onChange={(e) => setSelectedClass(e.target.value)}
-            className="border rounded-lg px-3 py-2 w-full"
-          >
-            {CLASSES.map(c => <option key={c}>{c}</option>)}
-          </select>
+        <div className="bg-white p-4 rounded-xl shadow mb-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label className="block text-sm font-medium text-gray-800">
+            Class
+            <select
+              value={selectedClass}
+              onChange={(e) => setSelectedClass(e.target.value)}
+              className="border rounded-lg px-3 py-2 w-full"
+            >
+              {CLASSES.map(c => <option key={c}>{c}</option>)}
+            </select>
+          </label>
+          <label className="block text-sm font-medium text-gray-800">
+            Academic year
+            <input value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} className="border rounded-lg px-3 py-2 w-full" required />
+          </label>
+          <label className="block text-sm font-medium text-gray-800">
+            Term
+            <select value={term} onChange={(e) => setTerm(e.target.value)} className="border rounded-lg px-3 py-2 w-full">
+              <option>Term 1</option><option>Term 2</option><option>Term 3</option>
+            </select>
+          </label>
         </div>
 
         {students.length === 0 ? (
