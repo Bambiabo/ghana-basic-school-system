@@ -6,7 +6,7 @@ import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { addDoc, collection, doc, getDocs, query, updateDoc, where } from "firebase/firestore";
 import Link from "next/link";
-import { SCHOOL, CLASSES, getGrade, getRemark, GRADING_SCALE } from "@/lib/school";
+import { SCHOOL, CLASSES, getGrade, getRemark } from "@/lib/school";
 import {
   getFinalScore,
   getLegacyAssessmentMigration,
@@ -51,6 +51,7 @@ type Student = {
 
 type ReportScore = AssessmentValues & { id: string; subject: string };
 type CommentRecord = {
+  teacherName?: string;
   teacherComment?: string;
   headComment?: string;
   conduct?: string;
@@ -62,14 +63,168 @@ type AttendanceRecord = {
   term?: string;
   status?: string;
 };
+type ReportCardData = {
+  student: Student;
+  scores: ReportScore[];
+  comments: CommentRecord;
+  photoUrl: string;
+  attendanceSummary: string;
+  commentId: string | null;
+  commentAcademicYear: string | null;
+};
 
 const EMPTY_COMMENTS: CommentRecord = {
+  teacherName: "",
   teacherComment: "",
   headComment: "",
   conduct: "",
   attitude: "",
   reopeningDate: "",
 };
+
+function PrintableReportCard({
+  report,
+  academicYear,
+  term,
+}: {
+  report: ReportCardData;
+  academicYear: string;
+  term: string;
+}) {
+  const { student, scores: reportScores, comments: reportComments } = report;
+  return (
+    <article className="terminal-report bg-white border border-gray-300">
+      <header className="terminal-report-header">
+        <NextImage
+          src={SCHOOL.logo}
+          alt={`${SCHOOL.name} logo`}
+          width={72}
+          height={72}
+          className="terminal-school-logo"
+          unoptimized
+        />
+        <div className="terminal-school-details">
+          <h1>{SCHOOL.name}</h1>
+          <p>{SCHOOL.location} · {SCHOOL.motto}</p>
+          <p>Tel: {SCHOOL.phones.join(" / ")} · {SCHOOL.email}</p>
+        </div>
+      </header>
+
+      <div className="terminal-title">
+        <div>
+          <p className="terminal-kicker">Academic record</p>
+          <h2>Terminal Report</h2>
+        </div>
+        <div className="terminal-period">
+          <strong>{academicYear}</strong>
+          <span>{term}</span>
+        </div>
+      </div>
+
+      <section className="terminal-student-summary" aria-label="Student information">
+        <div className="terminal-photo">
+          {report.photoUrl
+            ? <NextImage
+                src={report.photoUrl}
+                alt={`${student.name} photograph`}
+                width={400}
+                height={400}
+                className="terminal-student-photo"
+                unoptimized
+              />
+            : <span>Student<br />Photograph</span>}
+        </div>
+        <dl>
+          <div><dt>Student name</dt><dd>{student.name}</dd></div>
+          <div><dt>Admission number</dt><dd>{student.admissionNumber || "—"}</dd></div>
+          <div><dt>Class</dt><dd>{student.class}</dd></div>
+          <div><dt>Gender</dt><dd>{student.gender || "—"}</dd></div>
+        </dl>
+      </section>
+
+      <section className="terminal-assessment" aria-label="Subject assessment results">
+        <div className="terminal-section-heading">
+          <h3>Subject Assessment</h3>
+          <p>Class Score 30% + Examination Score 70% = 100%</p>
+        </div>
+        <div className="terminal-table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Subject</th>
+                <th>Class Score (30)</th>
+                <th>Examination Score (70)</th>
+                <th>Total Score (100)</th>
+                <th>Grade</th>
+                <th>Remarks</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reportScores.length === 0 ? (
+                <tr><td colSpan={6} className="terminal-empty">No scores recorded for this term.</td></tr>
+              ) : reportScores.map((score) => {
+                const total = getFinalScore(score);
+                return (
+                  <tr key={score.id}>
+                    <td>{score.subject}</td>
+                    <td>{score.classScore === null ? "—" : score.classScore}</td>
+                    <td>{score.examScore === null ? "—" : score.examScore}</td>
+                    <td className="terminal-total">{total === null ? "Incomplete" : total}</td>
+                    <td>{total === null ? "—" : getGrade(total)}</td>
+                    <td>{total === null ? "Assessment incomplete" : getRemark(total)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="terminal-report-details" aria-label="Student term details">
+        <div className="terminal-detail-field">
+          <span>Attendance for {term}</span>
+          <strong>{report.attendanceSummary}</strong>
+        </div>
+        <div className="terminal-detail-field">
+          <span>Conduct</span>
+          <strong>{reportComments.conduct || "—"}</strong>
+        </div>
+        <div className="terminal-detail-field">
+          <span>Attitude</span>
+          <strong>{reportComments.attitude || "—"}</strong>
+        </div>
+        <div className="terminal-detail-field">
+          <span>Next term reopening date</span>
+          <strong>{reportComments.reopeningDate || "—"}</strong>
+        </div>
+      </section>
+
+      <section className="terminal-remarks">
+        <div className="terminal-detail-field">
+          <span>Class Teacher&apos;s Remarks</span>
+          <strong>{reportComments.teacherComment || "—"}</strong>
+        </div>
+        <div className="terminal-detail-field">
+          <span>Headteacher&apos;s Remarks</span>
+          <strong>{reportComments.headComment || "—"}</strong>
+        </div>
+      </section>
+
+      <footer className="terminal-signatures">
+        <div>
+          <p>{reportComments.teacherName || "Class Teacher"}</p>
+          <span />
+          <small>Class Teacher&apos;s Signature</small>
+        </div>
+        <div>
+          <p>{SCHOOL.headmaster}</p>
+          <span />
+          <small>Headteacher&apos;s Signature</small>
+        </div>
+      </footer>
+    </article>
+  );
+}
 
 export default function ReportsPage() {
   const [students, setStudents] = useState<Student[]>([]);
@@ -88,6 +243,10 @@ export default function ReportsPage() {
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [savingComments, setSavingComments] = useState(false);
   const [message, setMessage] = useState("");
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
+  const [bulkTeacherName, setBulkTeacherName] = useState("");
+  const [bulkReports, setBulkReports] = useState<ReportCardData[]>([]);
+  const [printBulkAfterLoad, setPrintBulkAfterLoad] = useState(false);
 
   const { ready } = useAuthGuard();
 
@@ -109,18 +268,23 @@ export default function ReportsPage() {
       .finally(() => setLoading(false));
   }, [ready, loadStudents]);
 
-  async function viewReport(student: Student) {
-    setMessage("");
-    setSelectedStudent(student);
-    setPhotoUrl(student.photo || "");
-    setComments({ ...EMPTY_COMMENTS });
-    setCommentId(null);
-    setCommentAcademicYear(null);
-    setScores([]);
-    setAttendanceSummary("Not recorded for this term");
+  useEffect(() => {
+    if (!printBulkAfterLoad || bulkReports.length === 0) return;
+    const timer = window.setTimeout(() => window.print(), 100);
+    return () => window.clearTimeout(timer);
+  }, [bulkReports, printBulkAfterLoad]);
 
-    try {
-      const [scoreSnapshot, commentSnapshot, attendanceSnapshot] = await Promise.all([
+  useEffect(() => {
+    const clearBulkPrint = () => {
+      setPrintBulkAfterLoad(false);
+      setBulkReports([]);
+    };
+    window.addEventListener("afterprint", clearBulkPrint);
+    return () => window.removeEventListener("afterprint", clearBulkPrint);
+  }, []);
+
+  async function loadReportData(student: Student): Promise<ReportCardData> {
+    const [scoreSnapshot, commentSnapshot, attendanceSnapshot] = await Promise.all([
         getDocs(query(
           collection(db, "scores"),
           where("studentId", "==", student.id),
@@ -135,53 +299,99 @@ export default function ReportsPage() {
           collection(db, "attendance"),
           where("studentId", "==", student.id)
         )),
-      ]);
+    ]);
 
-      const reportScores: ReportScore[] = [];
-      for (const scoreDoc of scoreSnapshot.docs) {
-        const stored = scoreDoc.data();
-        if (stored.academicYear !== academicYear &&
-            !(includeLegacyRecords && !stored.academicYear)) continue;
-        const migration = getLegacyAssessmentMigration(stored);
-        if (migration) await updateDoc(doc(db, "scores", scoreDoc.id), migration);
-        const assessment = normalizeAssessment(stored);
-        reportScores.push({
-          id: scoreDoc.id,
-          subject: String(stored.subject || "Subject"),
-          ...assessment,
-        });
-      }
-      setScores(reportScores);
-
-      const matchingComment = commentSnapshot.docs.find((commentDoc) => {
-        const year = commentDoc.data().academicYear;
-        return year === academicYear || (includeLegacyRecords && !year);
+    const reportScores: ReportScore[] = [];
+    for (const scoreDoc of scoreSnapshot.docs) {
+      const stored = scoreDoc.data();
+      if (stored.academicYear !== academicYear &&
+          !(includeLegacyRecords && !stored.academicYear)) continue;
+      const migration = getLegacyAssessmentMigration(stored);
+      if (migration) await updateDoc(doc(db, "scores", scoreDoc.id), migration);
+      const assessment = normalizeAssessment(stored);
+      reportScores.push({
+        id: scoreDoc.id,
+        subject: String(stored.subject || "Subject"),
+        ...assessment,
       });
-      if (matchingComment) {
-        setCommentId(matchingComment.id);
-        setCommentAcademicYear(
-          typeof matchingComment.data().academicYear === "string"
-            ? matchingComment.data().academicYear
-            : null
-        );
-        setComments({
-          ...EMPTY_COMMENTS,
-          ...(matchingComment.data() as CommentRecord),
-        });
-      }
+    }
 
-      const periodAttendance = attendanceSnapshot.docs
-        .map((attendanceDoc) => attendanceDoc.data() as AttendanceRecord)
-        .filter((record) => record.term === term &&
-          (record.academicYear === academicYear ||
-            (includeLegacyRecords && !record.academicYear)));
-      if (periodAttendance.length > 0) {
-        const present = periodAttendance.filter((record) => record.status === "Present").length;
-        const percentage = Math.round((present / periodAttendance.length) * 100);
-        setAttendanceSummary(`${present} of ${periodAttendance.length} days present (${percentage}%)`);
-      }
+    const matchingComment = commentSnapshot.docs.find((commentDoc) => {
+      const year = commentDoc.data().academicYear;
+      return year === academicYear || (includeLegacyRecords && !year);
+    });
+    const reportComments = matchingComment
+      ? { ...EMPTY_COMMENTS, ...(matchingComment.data() as CommentRecord) }
+      : { ...EMPTY_COMMENTS };
+
+    const periodAttendance = attendanceSnapshot.docs
+      .map((attendanceDoc) => attendanceDoc.data() as AttendanceRecord)
+      .filter((record) => record.term === term &&
+        (record.academicYear === academicYear ||
+          (includeLegacyRecords && !record.academicYear)));
+    let reportAttendance = "Not recorded for this term";
+    if (periodAttendance.length > 0) {
+      const present = periodAttendance.filter((record) => record.status === "Present").length;
+      const percentage = Math.round((present / periodAttendance.length) * 100);
+      reportAttendance = `${present} of ${periodAttendance.length} days present (${percentage}%)`;
+    }
+
+    return {
+      student,
+      scores: reportScores,
+      comments: reportComments,
+      photoUrl: student.photo || "",
+      attendanceSummary: reportAttendance,
+      commentId: matchingComment?.id ?? null,
+      commentAcademicYear: typeof matchingComment?.data().academicYear === "string"
+        ? matchingComment.data().academicYear
+        : null,
+    };
+  }
+
+  async function viewReport(student: Student) {
+    setMessage("");
+    setSelectedStudent(student);
+    setPhotoUrl(student.photo || "");
+    setComments({ ...EMPTY_COMMENTS });
+    setCommentId(null);
+    setCommentAcademicYear(null);
+    setScores([]);
+    setAttendanceSummary("Not recorded for this term");
+
+    try {
+      const report = await loadReportData(student);
+      setScores(report.scores);
+      setPhotoUrl(report.photoUrl);
+      setComments(report.comments);
+      setCommentId(report.commentId);
+      setCommentAcademicYear(report.commentAcademicYear);
+      setAttendanceSummary(report.attendanceSummary);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load this report.");
+    }
+  }
+
+  async function printSelectedReports() {
+    const selectedStudents = students.filter((student) => selectedStudentIds.has(student.id));
+    if (selectedStudents.length === 0) {
+      setMessage("Select at least one student to print reports.");
+      return;
+    }
+    setMessage("");
+    try {
+      const reports = await Promise.all(selectedStudents.map(loadReportData));
+      const reportsWithTeacher = reports.map((report) => ({
+        ...report,
+        comments: {
+          ...report.comments,
+          teacherName: bulkTeacherName.trim() || report.comments.teacherName || "",
+        },
+      }));
+      setBulkReports(reportsWithTeacher);
+      setPrintBulkAfterLoad(true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not prepare the selected reports.");
     }
   }
 
@@ -240,8 +450,8 @@ export default function ReportsPage() {
       studentId: selectedStudent.id,
       studentName: selectedStudent.name,
       term,
-      academicYear,
       ...(commentId && !commentAcademicYear ? {} : { academicYear }),
+      teacherName: comments.teacherName || "",
       teacherComment: comments.teacherComment || "",
       headComment: comments.headComment || "",
       conduct: comments.conduct || "",
@@ -284,7 +494,14 @@ export default function ReportsPage() {
             <div className="bg-white p-4 rounded-xl shadow mb-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="font-semibold text-sm text-gray-800">
                 Class
-                <select value={selectedClass} onChange={(event) => setSelectedClass(event.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1">
+                <select
+                  value={selectedClass}
+                  onChange={(event) => {
+                    setSelectedClass(event.target.value);
+                    setSelectedStudentIds(new Set());
+                  }}
+                  className="w-full border rounded-lg px-3 py-2 mt-1"
+                >
                   {CLASSES.map((className) => <option key={className}>{className}</option>)}
                 </select>
               </label>
@@ -304,13 +521,59 @@ export default function ReportsPage() {
               Include records with no recorded academic year
             </label>
             {message && <p className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800" role="alert">{message}</p>}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-4 shadow">
+              <label className="flex items-center gap-2 text-sm font-semibold text-gray-800">
+                <input
+                  type="checkbox"
+                  checked={students.length > 0 && students.every((student) => selectedStudentIds.has(student.id))}
+                  onChange={(event) => setSelectedStudentIds(
+                    event.target.checked
+                      ? new Set(students.map((student) => student.id))
+                      : new Set()
+                  )}
+                  aria-label="Select all students in this class"
+                />
+                Select all students
+              </label>
+              <label className="flex min-w-[220px] flex-1 items-center gap-2 text-sm font-semibold text-gray-800 sm:max-w-md">
+                Class teacher
+                <input
+                  value={bulkTeacherName}
+                  onChange={(event) => setBulkTeacherName(event.target.value)}
+                  placeholder="Name for selected reports"
+                  className="min-w-0 flex-1 rounded-lg border px-3 py-2 font-normal"
+                />
+              </label>
+              <button
+                onClick={() => void printSelectedReports()}
+                disabled={selectedStudentIds.size === 0 || printBulkAfterLoad}
+                className="rounded-lg bg-indigo-900 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {printBulkAfterLoad
+                  ? "Preparing reports..."
+                  : `Print selected reports (${selectedStudentIds.size})`}
+              </button>
+            </div>
             <div className="grid gap-3">
               {students.map((student) => (
                 <article key={student.id} className="bg-white p-4 rounded-xl shadow flex flex-wrap justify-between items-center gap-3">
-                  <div>
-                    <p className="font-semibold text-gray-900">{student.name}</p>
-                    <p className="text-sm text-gray-700">{student.class} · {student.admissionNumber || "No admission number"}</p>
-                  </div>
+                  <label className="flex min-w-0 items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedStudentIds.has(student.id)}
+                      onChange={(event) => setSelectedStudentIds((current) => {
+                        const next = new Set(current);
+                        if (event.target.checked) next.add(student.id);
+                        else next.delete(student.id);
+                        return next;
+                      })}
+                      aria-label={`Select ${student.name} for bulk printing`}
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-gray-900">{student.name}</span>
+                      <span className="block text-sm text-gray-700">{student.class} · {student.admissionNumber || "No admission number"}</span>
+                    </span>
+                  </label>
                   <button onClick={() => void viewReport(student)} className="bg-indigo-800 text-white px-4 py-2 rounded-lg text-sm font-semibold">
                     View report
                   </button>
@@ -424,15 +687,6 @@ export default function ReportsPage() {
                     </tbody>
                   </table>
                 </div>
-                <div className="terminal-grading-scale">
-                  {GRADING_SCALE.map((grade) => (
-                    <div key={grade.grade}>
-                      <strong>{grade.grade}</strong>
-                      <span>{grade.min}–{grade.max}</span>
-                      <small>{grade.remark}</small>
-                    </div>
-                  ))}
-                </div>
               </section>
 
               <section className="terminal-report-details" aria-label="Student term details">
@@ -473,10 +727,19 @@ export default function ReportsPage() {
                 </label>
               </section>
 
+              <label className="terminal-teacher-name print:hidden">
+                Class teacher&apos;s name
+                <input
+                  value={comments.teacherName || ""}
+                  onChange={(event) => updateComment("teacherName", event.target.value)}
+                  placeholder="Type the class teacher's full name"
+                />
+                <small className="text-gray-600">The printed report leaves space for the teacher&apos;s handwritten signature.</small>
+              </label>
+
               <footer className="terminal-signatures">
-                <div><span /><p>Class Teacher&apos;s Signature</p></div>
-                <div><span /><p>{SCHOOL.headmaster}</p><small>Headteacher&apos;s Signature</small></div>
-                <div><span /><p>Parent / Guardian&apos;s Signature</p></div>
+                <div><p>{comments.teacherName || "Class Teacher"}</p><span /><small>Class Teacher&apos;s Signature</small></div>
+                <div><p>{SCHOOL.headmaster}</p><span /><small>Headteacher&apos;s Signature</small></div>
               </footer>
 
               <div className="terminal-actions print:hidden">
@@ -491,6 +754,18 @@ export default function ReportsPage() {
           </>
         )}
       </section>
+      {bulkReports.length > 0 && (
+        <section className="terminal-bulk-print" aria-label="Bulk terminal reports">
+          {bulkReports.map((report) => (
+            <PrintableReportCard
+              key={report.student.id}
+              report={report}
+              academicYear={academicYear}
+              term={term}
+            />
+          ))}
+        </section>
+      )}
     </main>
   );
 }
