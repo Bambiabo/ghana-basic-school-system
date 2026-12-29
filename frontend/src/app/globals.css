@@ -48,3 +48,599 @@ select option {
     padding: 16px;
   }
 }
+
+.terminal-report {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 210mm;
+  margin: 0 auto;
+  padding: 34px;
+  color: #17231d;
+  border-top: 5px solid #312e81;
+  overflow: hidden;
+}
+
+.terminal-report-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding-bottom: 18px;
+  border-bottom: 2px solid #312e81;
+  text-align: center;
+}
+
+.terminal-school-logo {
+  width: 72px;
+  height: 72px;
+  flex: 0 0 72px;
+  object-fit: contain;
+}
+
+.terminal-school-details {
+  min-width: 0;
+}
+
+.terminal-school-details h1 {
+  margin: 0 0 5px;
+  color: #211d63;
+  font-size: 23px;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.terminal-school-details p {
+  margin: 3px 0;
+  color: #38443e;
+  font-size: 12px;
+}
+
+.terminal-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 18px 0 14px;
+}
+
+.terminal-title h2 {
+  margin: 0;
+  color: #211d63;
+  font-size: 21px;
+}
+
+.terminal-kicker {
+  margin: 0 0 3px;
+  color: #526159;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.terminal-period {
+  display: grid;
+  gap: 3px;
+  text-align: right;
+  color: #211d63;
+  font-size: 13px;
+}
+
+.terminal-student-summary {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 14px;
+  break-inside: avoid;
+}
+
+.terminal-photo {
+  width: 90px;
+  height: 108px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #aeb8b2;
+  background: #f5f7f6;
+  color: #526159;
+  font-size: 11px;
+  text-align: center;
+}
+
+.terminal-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.terminal-student-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.terminal-student-summary dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.terminal-student-summary dl div {
+  min-width: 0;
+  border-bottom: 1px solid #d5ddd8;
+  padding: 0 0 6px;
+}
+
+.terminal-student-summary dt {
+  color: #526159;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.terminal-student-summary dd {
+  margin: 3px 0 0;
+  color: #17231d;
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.photo-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 18px;
+  padding: 12px;
+  border: 1px solid #d5ddd8;
+  border-radius: 9px;
+  background: #f8faf9;
+}
+
+.photo-upload label {
+  color: #26372f;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.photo-upload input {
+  min-width: 0;
+  flex: 1 1 200px;
+  color: #26372f;
+}
+
+.terminal-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 18px 0 8px;
+}
+
+.terminal-section-heading h3 {
+  margin: 0;
+  color: #211d63;
+  font-size: 16px;
+}
+
+.terminal-section-heading p {
+  margin: 0;
+  color: #38443e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.terminal-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid #b9c3bd;
+}
+
+.terminal-table-scroll table {
+  width: 100%;
+  min-width: 650px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  color: #17231d;
+  font-size: 11px;
+}
+
+.terminal-table-scroll th,
+.terminal-table-scroll td {
+  border: 1px solid #c7d0ca;
+  padding: 8px 6px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.terminal-table-scroll th {
+  background: #312e81;
+  color: #fff;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.terminal-table-scroll th:first-child,
+.terminal-table-scroll td:first-child {
+  width: 22%;
+  text-align: left;
+}
+
+.terminal-table-scroll th:nth-child(2) { width: 13%; }
+.terminal-table-scroll th:nth-child(3) { width: 18%; }
+.terminal-table-scroll th:nth-child(4) { width: 15%; }
+.terminal-table-scroll th:nth-child(5) { width: 9%; }
+.terminal-table-scroll th:nth-child(6) { width: 23%; }
+
+.terminal-table-scroll tbody tr:nth-child(even) {
+  background: #f5f7f6;
+}
+
+.terminal-total {
+  color: #211d63;
+  font-weight: 800;
+}
+
+.terminal-empty {
+  padding: 18px !important;
+  color: #38443e;
+  text-align: center !important;
+}
+
+.terminal-grading-scale {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0 18px;
+}
+
+.terminal-grading-scale div {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 7px 4px;
+  border: 1px solid #d5ddd8;
+  border-radius: 6px;
+  color: #38443e;
+  font-size: 10px;
+  text-align: center;
+}
+
+.terminal-grading-scale strong {
+  color: #211d63;
+  font-size: 13px;
+}
+
+.terminal-grading-scale small {
+  color: #526159;
+}
+
+.terminal-report-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.terminal-detail-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid #d5ddd8;
+  border-radius: 6px;
+  color: #17231d;
+  font-size: 11px;
+}
+
+.terminal-detail-field > span {
+  color: #38443e;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.terminal-detail-field input,
+.terminal-remarks select,
+.terminal-remarks textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #c7d0ca;
+  border-radius: 5px;
+  background: #fff;
+  padding: 7px 8px;
+  color: #17231d;
+  font: inherit;
+}
+
+.terminal-remarks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.terminal-remarks label {
+  display: grid;
+  gap: 7px;
+  color: #211d63;
+  font-size: 12px;
+  font-weight: 800;
+  break-inside: avoid;
+}
+
+.terminal-remarks textarea {
+  min-height: 64px;
+  resize: vertical;
+  color: #17231d;
+  font-weight: 400;
+}
+
+.terminal-signatures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin: 26px 0 12px;
+  break-inside: avoid;
+}
+
+.terminal-signatures div {
+  min-width: 0;
+  text-align: center;
+}
+
+.terminal-signatures span {
+  display: block;
+  height: 28px;
+  border-bottom: 1px solid #38443e;
+}
+
+.terminal-signatures p {
+  margin: 6px 0 0;
+  color: #17231d;
+  font-size: 10px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.terminal-signatures small {
+  color: #526159;
+  font-size: 9px;
+}
+
+.terminal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+@media (max-width: 640px) {
+  .report-page {
+    padding: 12px 8px;
+  }
+
+  .terminal-report {
+    padding: 18px 12px;
+  }
+
+  .terminal-report-header {
+    gap: 10px;
+  }
+
+  .terminal-school-logo {
+    width: 54px;
+    height: 54px;
+    flex-basis: 54px;
+  }
+
+  .terminal-school-details h1 {
+    font-size: 17px;
+  }
+
+  .terminal-school-details p {
+    font-size: 10px;
+  }
+
+  .terminal-title {
+    align-items: flex-start;
+  }
+
+  .terminal-title h2 {
+    font-size: 18px;
+  }
+
+  .terminal-student-summary {
+    grid-template-columns: 68px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .terminal-photo {
+    width: 68px;
+    height: 82px;
+  }
+
+  .terminal-student-summary dl {
+    gap: 7px 10px;
+  }
+
+  .terminal-student-summary dt {
+    font-size: 9px;
+  }
+
+  .terminal-student-summary dd {
+    font-size: 11px;
+  }
+
+  .photo-upload {
+    align-items: stretch;
+  }
+
+  .photo-upload input,
+  .photo-upload button {
+    flex: 1 1 100%;
+  }
+
+  .terminal-grading-scale {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .terminal-remarks {
+    grid-template-columns: 1fr;
+  }
+
+  .terminal-signatures {
+    grid-template-columns: 1fr;
+    gap: 15px;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .terminal-report,
+  .terminal-report * {
+    visibility: visible !important;
+  }
+
+  .terminal-report {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    box-shadow: none;
+    color: #111;
+    font-size: 9pt;
+  }
+
+  .terminal-report-header {
+    gap: 12px;
+    padding-bottom: 8px;
+  }
+
+  .terminal-school-logo {
+    width: 55px;
+    height: 55px;
+    flex-basis: 55px;
+  }
+
+  .terminal-school-details h1 {
+    font-size: 16pt;
+  }
+
+  .terminal-school-details p {
+    font-size: 8pt;
+  }
+
+  .terminal-title {
+    margin: 10px 0;
+  }
+
+  .terminal-student-summary {
+    grid-template-columns: 70px minmax(0, 1fr);
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+
+  .terminal-photo {
+    width: 70px;
+    height: 82px;
+  }
+
+  .terminal-student-summary dl {
+    gap: 6px 12px;
+  }
+
+  .terminal-section-heading {
+    margin: 10px 0 5px;
+  }
+
+  .terminal-table-scroll {
+    overflow: visible;
+  }
+
+  .terminal-table-scroll table {
+    min-width: 0;
+    font-size: 8pt;
+  }
+
+  .terminal-table-scroll th,
+  .terminal-table-scroll td {
+    padding: 5px 4px;
+  }
+
+  .terminal-grading-scale {
+    margin: 7px 0 10px;
+    gap: 4px;
+  }
+
+  .terminal-report-details {
+    margin: 8px 0;
+    gap: 6px;
+  }
+
+  .terminal-detail-field {
+    padding: 6px 7px;
+  }
+
+  .terminal-detail-field input,
+  .terminal-remarks select,
+  .terminal-remarks textarea {
+    border: 0;
+    padding: 2px 0;
+    box-shadow: none;
+    color: #111;
+    background: transparent;
+  }
+
+  .terminal-remarks {
+    gap: 8px;
+    margin: 8px 0;
+  }
+
+  .terminal-remarks textarea {
+    min-height: 36px;
+    resize: none;
+    overflow: visible;
+  }
+
+  .terminal-signatures {
+    gap: 16px;
+    margin: 16px 0 0;
+  }
+
+  .terminal-actions,
+  .photo-upload,
+  .print\:hidden {
+    display: none !important;
+  }
+
+  .terminal-table-scroll thead {
+    display: table-header-group;
+  }
+
+  .terminal-table-scroll tr,
+  .terminal-student-summary,
+  .terminal-report-details,
+  .terminal-remarks label,
+  .terminal-signatures {
+    break-inside: avoid;
+  }
+}

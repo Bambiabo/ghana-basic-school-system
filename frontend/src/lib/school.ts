@@ -73,7 +73,7 @@ export type GradeEntry = {
   max: number;
 };
 
-// Continuous assessment: 30% (Class test, exercise, homework) | Exams: 70%
+// Class Score: 30% | Examination Score: 70%
 export const GRADING_SCALE: GradeEntry[] = [
   { grade: "A", remark: "Excellent", min: 90, max: 100 },
   { grade: "B", remark: "Very Good", min: 80, max: 89 },
