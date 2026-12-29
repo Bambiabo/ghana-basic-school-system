@@ -42,10 +42,11 @@ export default function RegisterPage() {
       await signOut(auth);
       setRegisteredAsAdmin(isAdminEmail);
       setSuccess(true);
-    } catch (err: any) {
-      if (err.code === "auth/email-already-in-use") {
+    } catch (err: unknown) {
+      const code = typeof err === "object" && err !== null && "code" in err ? String(err.code) : "";
+      if (code === "auth/email-already-in-use") {
         setError("This email is already registered.");
-      } else if (err.code === "auth/weak-password") {
+      } else if (code === "auth/weak-password") {
         setError("Password should be at least 6 characters.");
       } else {
         setError("Registration failed. Please try again.");

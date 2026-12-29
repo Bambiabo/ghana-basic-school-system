@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { SCHOOL } from "@/lib/school";
@@ -11,15 +11,13 @@ import { auth } from "@/lib/firebase";
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("status") === "pending"
+      ? "Your account is waiting for approval by the school admin."
+      : ""
+  );
   const [loading, setLoading] = useState(false);
   const router = useRouter();
-
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("status") === "pending") {
-      setError("Your account is waiting for approval by the school admin.");
-    }
-  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,8 +42,8 @@ export default function LoginPage() {
         return;
       }
       router.push("/dashboard");
-    } catch (err: any) {
-      const code = err?.code || "";
+    } catch (err: unknown) {
+      const code = typeof err === "object" && err !== null && "code" in err ? String(err.code) : "";
       if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"].includes(code)) {
         setError("Incorrect email or password.");
       } else if (code === "auth/too-many-requests") {
@@ -112,7 +110,7 @@ export default function LoginPage() {
           <Link href="/forgot-password" className="text-indigo-800 hover:underline">Forgot Password?</Link>
         </p>
         <p className="text-center text-sm text-gray-600 mt-2">
-          Don't have an account? <Link href="/register" className="text-indigo-800 hover:underline">Register</Link>
+          Don&apos;t have an account? <Link href="/register" className="text-indigo-800 hover:underline">Register</Link>
         </p>
       </div>
     </div>

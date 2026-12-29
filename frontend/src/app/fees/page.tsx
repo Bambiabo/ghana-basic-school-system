@@ -22,6 +22,24 @@ const METHODS = ["Cash", "Mobile Money", "Bank Deposit", "Cheque"];
 type FeeItem = { name: string; amount: number };
 type FeeStructure = { id: string; year: string; term: string; class: string; items: FeeItem[]; total: number };
 type StudentFee = { id: string; studentId: string; arrears: number; discount: number; note?: string };
+type StudentRecord = {
+  id: string;
+  name: string;
+  class: string;
+  admissionNumber?: string;
+  guardianName?: string;
+  guardianPhone?: string;
+};
+type FeeRow = {
+  student: StudentRecord;
+  due: number;
+  base: number;
+  arrears: number;
+  discount: number;
+  paid: number;
+  balance: number;
+  status: string;
+};
 type Payment = {
   id: string;
   receiptNo: string;
@@ -82,15 +100,15 @@ export default function FeesPage() {
   const [statusFilter, setStatusFilter] = useState("All");
   const [search, setSearch] = useState("");
 
-  const [students, setStudents] = useState<any[]>([]);
+  const [students, setStudents] = useState<StudentRecord[]>([]);
   const [structures, setStructures] = useState<FeeStructure[]>([]);
   const [studentFees, setStudentFees] = useState<StudentFee[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const [payFor, setPayFor] = useState<any | null>(null);
-  const [adjustFor, setAdjustFor] = useState<any | null>(null);
+  const [payFor, setPayFor] = useState<FeeRow | null>(null);
+  const [adjustFor, setAdjustFor] = useState<FeeRow | null>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<(Payment & { balanceAfter?: number }) | null>(null);
 
@@ -103,12 +121,12 @@ export default function FeesPage() {
         getDocs(query(collection(db, "studentFees"), where("year", "==", year), where("term", "==", term))),
         getDocs(query(collection(db, "payments"), where("year", "==", year), where("term", "==", term))),
       ]);
-      setStudents(st.docs.map(d => ({ id: d.id, ...d.data() })).sort((a: any, b: any) => (a.name || "").localeCompare(b.name || "")));
-      setStructures(fs.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-      setStudentFees(sf.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
+      setStudents(st.docs.map(d => ({ id: d.id, ...d.data() } as StudentRecord)).sort((a, b) => (a.name || "").localeCompare(b.name || "")));
+      setStructures(fs.docs.map(d => ({ id: d.id, ...d.data() } as FeeStructure)));
+      setStudentFees(sf.docs.map(d => ({ id: d.id, ...d.data() } as StudentFee)));
       setPayments(
         pay.docs
-          .map(d => ({ id: d.id, ...(d.data() as any) }))
+          .map(d => ({ id: d.id, ...d.data() } as Payment))
           .sort((a: Payment, b: Payment) => (b.createdAt || "").localeCompare(a.createdAt || ""))
       );
     } catch (e) {
@@ -376,7 +394,7 @@ function StatusBadge({ status }: { status: string }) {
 function FragmentRow({
   row, open, payments, onToggle, onPay, onAdjust, onReceipt, term, year,
 }: {
-  row: any; open: boolean; payments: Payment[]; onToggle: () => void; onPay: () => void;
+  row: FeeRow; open: boolean; payments: Payment[]; onToggle: () => void; onPay: () => void;
   onAdjust: () => void; onReceipt: (p: Payment) => void; term: string; year: string;
 }) {
   const s = row.student;
@@ -454,17 +472,20 @@ function FeeStructureEditor({
 }: {
   year: string; term: string; structures: Record<string, FeeStructure>; canEdit: boolean; onSaved: () => Promise<void>;
 }) {
-  const [cls, setCls] = useState(CLASSES[2]);
-  const [items, setItems] = useState<FeeItem[]>([]);
+  const initialClass = CLASSES[2];
+  const initialStructure = structures[initialClass]?.items;
+  const [cls, setCls] = useState(initialClass);
+  const [items, setItems] = useState<FeeItem[]>(initialStructure?.length ? initialStructure.map(i => ({ ...i })) : [{ name: "Tuition", amount: 0 }]);
   const [applyAll, setApplyAll] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
-  useEffect(() => {
-    const existing = structures[cls]?.items;
+  const changeClass = (nextClass: string) => {
+    setCls(nextClass);
+    const existing = structures[nextClass]?.items;
     setItems(existing && existing.length ? existing.map(i => ({ ...i })) : [{ name: "Tuition", amount: 0 }]);
     setMessage("");
-  }, [cls, structures]);
+  };
 
   const total = items.reduce((t, i) => t + (Number(i.amount) || 0), 0);
 
@@ -502,7 +523,7 @@ function FeeStructureEditor({
         <p className="text-sm text-gray-500 mb-4">{canEdit ? "Set the fee items for each class." : "Only the admin can change fees."}</p>
 
         <label className="block text-xs font-medium text-gray-600 mb-1">Class</label>
-        <select value={cls} onChange={e => setCls(e.target.value)} className="border rounded-lg px-3 py-2 mb-4 w-full">
+        <select value={cls} onChange={e => changeClass(e.target.value)} className="border rounded-lg px-3 py-2 mb-4 w-full">
           {CLASSES.map(c => <option key={c}>{c}</option>)}
         </select>
 
@@ -564,7 +585,7 @@ function FeeStructureEditor({
             {CLASSES.map(c => (
               <tr key={c} className="border-b">
                 <td className="py-2">
-                  <button onClick={() => setCls(c)} className={`hover:underline ${c === cls ? "font-semibold text-indigo-900" : ""}`}>{c}</button>
+                  <button onClick={() => changeClass(c)} className={`hover:underline ${c === cls ? "font-semibold text-indigo-900" : ""}`}>{c}</button>
                 </td>
                 <td className="py-2 text-right">{structures[c] ? cedi(structures[c].total) : <span className="text-gray-400">Not set</span>}</td>
               </tr>
@@ -684,7 +705,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 function PaymentModal({
   row, year, term, recordedBy, recordedByName, onClose, onSaved,
 }: {
-  row: any; year: string; term: string; recordedBy: string; recordedByName: string;
+  row: FeeRow; year: string; term: string; recordedBy: string; recordedByName: string;
   onClose: () => void; onSaved: (p: Payment, balanceAfter: number) => Promise<void>;
 }) {
   const s = row.student;
@@ -781,7 +802,7 @@ function PaymentModal({
 function AdjustModal({
   row, year, term, onClose, onSaved,
 }: {
-  row: any; year: string; term: string; onClose: () => void; onSaved: () => Promise<void>;
+  row: FeeRow; year: string; term: string; onClose: () => void; onSaved: () => Promise<void>;
 }) {
   const s = row.student;
   const [arrears, setArrears] = useState(String(row.arrears || 0));

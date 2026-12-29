@@ -59,6 +59,23 @@ export function isNurseryOrKG(className: string): boolean {
   return c.startsWith("nursery") || c.startsWith("kg") || c.includes("kindergarten");
 }
 
+export type EducationLevel = "Early Years" | "Primary" | "JHS";
+
+export function getEducationLevel(className: string): EducationLevel | null {
+  if (!className) return null;
+  const c = className.trim().toLowerCase();
+  if (c.startsWith("nursery") || c.startsWith("kg") || c.includes("kindergarten")) {
+    return "Early Years";
+  }
+  if (c.startsWith("basic ")) {
+    return "Primary";
+  }
+  if (c.startsWith("jhs ")) {
+    return "JHS";
+  }
+  return null;
+}
+
 export function getSubjectsForClass(className: string): string[] {
   if (isNurseryOrKG(className)) {
     return NURSERY_KG_SUBJECTS;

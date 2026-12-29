@@ -1,18 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, getDocs, updateDoc, setDoc, doc, deleteDoc } from "firebase/firestore";
 import Link from "next/link";
 import { SCHOOL, ADMIN_EMAILS } from "@/lib/school";
 
+type AdminUser = {
+  id: string;
+  uid?: string;
+  status?: string;
+  role?: string;
+  name?: string;
+  email?: string;
+};
+
 export default function AdminPage() {
-  const [users, setUsers] = useState<any[]>([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [backingUp, setBackingUp] = useState(false);
 
   const { ready, profile } = useAuthGuard({ requireAdmin: true });
+
+  const loadUsers = useCallback(async () => {
+    const snapshot = await getDocs(collection(db, "users"));
+    const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as AdminUser));
+    setUsers(data);
+  }, []);
 
   useEffect(() => {
     if (!ready) return;
@@ -20,13 +35,7 @@ export default function AdminPage() {
       await loadUsers();
       setLoading(false);
     })();
-  }, [ready]);
-
-  const loadUsers = async () => {
-    const snapshot = await getDocs(collection(db, "users"));
-    const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    setUsers(data);
-  };
+  }, [ready, loadUsers]);
 
   // Profiles live at users/{uid}. Older accounts used a random document ID;
   // move them to users/{uid} whenever the admin changes them.
@@ -34,7 +43,7 @@ export default function AdminPage() {
     const u = users.find(x => x.id === id);
     if (!u) return;
     if (u.uid && u.id !== u.uid) {
-      const { id: _old, ...data } = u;
+      const data = Object.fromEntries(Object.entries(u).filter(([key]) => key !== "id"));
       await setDoc(doc(db, "users", u.uid), { ...data, ...changes });
       await deleteDoc(doc(db, "users", u.id));
     } else {
@@ -59,7 +68,7 @@ export default function AdminPage() {
     setBackingUp(true);
     try {
       const collections = ["students", "scores", "attendance", "comments", "users"];
-      const backup: any = {};
+      const backup: Record<string, Array<{ id: string } & Record<string, unknown>>> = {};
 
       for (const col of collections) {
         const snapshot = await getDocs(collection(db, col));
@@ -74,7 +83,7 @@ export default function AdminPage() {
       a.download = `ghana-school-backup-${new Date().toISOString().split("T")[0]}.json`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch (error) {
+    } catch {
       alert("Backup failed. Please try again.");
     }
     setBackingUp(false);

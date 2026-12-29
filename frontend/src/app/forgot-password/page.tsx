@@ -19,8 +19,8 @@ export default function ForgotPasswordPage() {
     try {
       await sendPasswordResetEmail(auth, email.trim());
       setSent(true);
-    } catch (err: any) {
-      const code = err?.code || "";
+    } catch (err: unknown) {
+      const code = typeof err === "object" && err !== null && "code" in err ? String(err.code) : "";
       if (code === "auth/invalid-email") {
         setError("Please enter a valid email address.");
       } else if (code === "auth/user-not-found") {

@@ -36,7 +36,7 @@ async function run() {
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active','PREMIUM',NULL)
       ON CONFLICT (id) DO NOTHING`,
       [schoolId,"Vibrant Educational Complex","vibrant-educational-complex","Basic",
-       ["Nursery","KG 1","KG 2","Basic 1","Basic 2","Basic 3","Basic 4","Basic 5","Basic 6"],
+       ["Nursery","KG 1","KG 2","Basic 1","Basic 2","Basic 3","Basic 4","Basic 5","Basic 6","JHS 1","JHS 2","JHS 3"],
        null,null,null,null]);
 
     for (const table of ["users","students","scores","attendance","comments","fee_structures","student_fees","fee_payments"]) {
