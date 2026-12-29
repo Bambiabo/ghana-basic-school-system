@@ -53,7 +53,7 @@ export default function DashboardPage() {
         {canManageFees(profile) && (
         <Link href="/fees" className="bg-white p-6 rounded-xl shadow text-center col-span-2">
           <div className="text-3xl mb-2">💰</div>
-          <p className="font-semibold">School Fees</p>
+          <p className="font-semibold text-gray-900">School Fees Management</p>
         </Link>
         )}
         {isAdmin(profile) && (

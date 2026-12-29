@@ -74,15 +74,20 @@ export function isApproved(profile: UserProfile | null) {
   return profile.status === "approved";
 }
 
+function normalizedRole(profile: UserProfile | null) {
+  return profile?.role?.trim().toLowerCase() || "";
+}
+
 export function isAdmin(profile: UserProfile | null) {
   if (!profile) return false;
   if (isSystemAdminEmail(profile.email)) return true;
-  return isApproved(profile) && profile.role === "admin";
+  return isApproved(profile) && normalizedRole(profile) === "admin";
 }
 
 /** Admins and bursars can manage school fees. */
 export function canManageFees(profile: UserProfile | null) {
-  return isApproved(profile) && (profile!.role === "admin" || profile!.role === "bursar");
+  const role = normalizedRole(profile);
+  return isApproved(profile) && (role === "admin" || role === "bursar");
 }
 
 /**
