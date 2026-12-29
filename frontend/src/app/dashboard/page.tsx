@@ -1,70 +1,77 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { onAuthStateChanged, signOut } from "firebase/auth";
-import { auth } from "@/lib/firebase";
-import Link from "next/link";
+import { clearSession, getSessionUser, getToken, type SessionUser } from "@/lib/api";
+
+const cards = [
+  { title: "Students", description: "Student records and enrolment", href: "/students", icon: "ST" },
+  { title: "Teachers & Staff", description: "Staff access and approvals", href: "/admin", icon: "TS" },
+  { title: "Classes", description: "Class groups and enrolments", href: "/students", icon: "CL" },
+  { title: "Attendance", description: "Daily attendance register", href: "/attendance", icon: "AT" },
+  { title: "Scores & Assessments", description: "30/70 class and exam scores", href: "/scores", icon: "SC" },
+  { title: "Terminal Reports", description: "Generate professional reports", href: "/reports", icon: "RP" },
+  { title: "Fees Management", description: "Structures, assignments and balances", href: "/fees", icon: "FM", adminOnly: true },
+  { title: "Payment Records", description: "Receipts and payment history", href: "/fees", icon: "PR", adminOnly: true },
+];
 
 export default function DashboardPage() {
-  const [user, setUser] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [user] = useState<SessionUser | null>(() => getSessionUser());
   const router = useRouter();
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      if (!currentUser) {
-        router.push("/login");
-      } else {
-        setUser(currentUser);
-      }
-      setLoading(false);
-    });
-    return () => unsubscribe();
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
   }, [router]);
 
-  const handleLogout = async () => {
-    await signOut(auth);
+  function logout() {
+    clearSession();
     router.push("/login");
-  };
+  }
 
-  if (loading) return <div className="p-8 text-center">Loading...</div>;
-  if (!user) return null;
+  if (!user) return <main className="loading-state">Loading workspace...</main>;
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-green-800 text-white p-4 flex justify-between items-center">
-        <div>
-          <h1 className="text-xl font-bold">Dashboard</h1>
-          <p className="text-green-200 text-sm">{user.email}</p>
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="school-brand"><div className="brand-mark">GB</div><div><strong>Ghana Basic</strong><span>School System</span></div></div>
+        <nav aria-label="Main navigation">
+          <Link className="nav-link active" href="/dashboard">Overview</Link>
+          <Link className="nav-link" href="/students">Students</Link>
+          <Link className="nav-link" href="/attendance">Attendance</Link>
+          <Link className="nav-link" href="/scores">Scores</Link>
+          <Link className="nav-link" href="/reports">Terminal Reports</Link>
+          {user.role === "Admin" && <Link className="nav-link" href="/fees">Fees Management</Link>}
+          {user.role === "Admin" && <Link className="nav-link" href="/admin">Administration</Link>}
+        </nav>
+        <button className="button button-quiet" onClick={logout}>Sign out</button>
+      </aside>
+      <section className="workspace">
+        <header className="workspace-header">
+          <div><p className="eyebrow">School workspace</p><h1>Administrator Dashboard</h1></div>
+          <div className="user-chip"><span>{user.name.charAt(0).toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.role}</small></div></div>
+        </header>
+        <div className="metric-grid">
+          <article className="metric-card"><span>Academic period</span><strong>2026 / 2027</strong><small>Current academic year</small></article>
+          <article className="metric-card"><span>Current term</span><strong>Term 1</strong><small>Academic schedule</small></article>
+          <article className="metric-card"><span>Role access</span><strong>{user.role}</strong><small>Authorized workspace</small></article>
         </div>
-        <button onClick={handleLogout} className="bg-red-600 px-3 py-1 rounded text-sm">
-          Logout
-        </button>
-      </div>
-
-      <div className="p-4 grid grid-cols-2 gap-4 max-w-2xl mx-auto">
-        <Link href="/students" className="bg-white p-6 rounded-xl shadow text-center">
-          <div className="text-3xl mb-2">👨‍🎓</div>
-          <p className="font-semibold">Students</p>
-        </Link>
-        <Link href="/scores" className="bg-white p-6 rounded-xl shadow text-center">
-          <div className="text-3xl mb-2">📝</div>
-          <p className="font-semibold">Scores</p>
-        </Link>
-        <Link href="/attendance" className="bg-white p-6 rounded-xl shadow text-center">
-          <div className="text-3xl mb-2">📅</div>
-          <p className="font-semibold">Attendance</p>
-        </Link>
-        <Link href="/reports" className="bg-white p-6 rounded-xl shadow text-center">
-          <div className="text-3xl mb-2">📄</div>
-          <p className="font-semibold">Reports</p>
-        </Link>
-        <Link href="/admin" className="bg-white p-6 rounded-xl shadow text-center col-span-2">
-          <div className="text-3xl mb-2">⚙️</div>
-          <p className="font-semibold">Admin Panel</p>
-        </Link>
-      </div>
-    </div>
+        <section>
+          <div className="section-heading"><div><p className="eyebrow">Quick access</p><h2>School operations</h2></div></div>
+          <div className="dashboard-grid">
+            {cards.filter((card) => !card.adminOnly || user.role === "Admin").map((card) => (
+              <Link className="dashboard-card" key={card.title} href={card.href}>
+                <div className="card-icon" aria-hidden="true">{card.icon}</div>
+                <div><h3>{card.title}</h3><p>{card.description}</p></div>
+                <span className="card-arrow" aria-hidden="true">→</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      </section>
+    </main>
   );
 }

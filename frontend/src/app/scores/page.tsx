@@ -1,216 +1,117 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { onAuthStateChanged } from "firebase/auth";
-import { auth, db } from "@/lib/firebase";
-import { collection, addDoc, getDocs, query, where, updateDoc, doc } from "firebase/firestore";
 import Link from "next/link";
+import { useEffect, useState } from "react";
+import { api, getToken } from "@/lib/api";
+import { useRouter } from "next/navigation";
 
-const SUBJECTS = [
-  "English Language",
-  "Mathematics",
-  "Integrated Science",
-  "Social Studies",
-  "Religious and Moral Education (RME)",
-  "Ghanaian Language",
-  "Creative Arts",
-  "Our World Our People (OWOP)",
-  "Computing",
-  "French",
-  "Physical Education",
-  "Career Technology"
-];
+const SUBJECTS = ["English Language","Mathematics","Integrated Science","Social Studies","Religious and Moral Education","Ghanaian Language","Creative Arts","Our World Our People","Computing","French","Physical Education","Career Technology"];
+const CLASSES = ["Basic 1","Basic 2","Basic 3","Basic 4","Basic 5","Basic 6","JHS 1","JHS 2","JHS 3"];
+
+type Student = { id: number; name: string; admissionNo: string; class: string };
+type Score = { studentId: number; class: string; term: string; subject: string; classScore: string; examScore: string };
 
 export default function ScoresPage() {
-  const [students, setStudents] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [students, setStudents] = useState<Student[]>([]);
   const [selectedClass, setSelectedClass] = useState("Basic 1");
-  const [subject, setSubject] = useState("English Language");
+  const [subject, setSubject] = useState(SUBJECTS[0]);
   const [term, setTerm] = useState("Term 1");
-  const [scores, setScores] = useState<{ [key: string]: { cat1: string; cat2: string; project: string; exam: string; id?: string } }>({});
+  const [scores, setScores] = useState<Record<number, { classScore: string; examScore: string }>>({});
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
   const router = useRouter();
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        router.push("/login");
-        return;
-      }
-      await loadStudents();
-      setLoading(false);
-    });
-    return () => unsubscribe();
+    if (!getToken()) { router.replace("/login"); return; }
   }, [router]);
 
-  const loadStudents = async () => {
-    const q = query(collection(db, "students"), where("class", "==", selectedClass));
-    const snapshot = await getDocs(q);
-    const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    setStudents(data);
-
-    // Load existing scores for this subject and term
-    const existing: { [key: string]: any } = {};
-    for (const student of data) {
-      const scoreQuery = query(
-        collection(db, "scores"),
-        where("studentId", "==", student.id),
-        where("subject", "==", subject),
-        where("term", "==", term)
-      );
-      const scoreSnapshot = await getDocs(scoreQuery);
-      if (!scoreSnapshot.empty) {
-        const docData = scoreSnapshot.docs[0];
-        existing[student.id] = {
-          id: docData.id,
-          cat1: docData.data().cat1 || "",
-          cat2: docData.data().cat2 || "",
-          project: docData.data().project || "",
-          exam: docData.data().exam || ""
-        };
-      }
-    }
-    setScores(existing);
-  };
-
   useEffect(() => {
-    if (!loading) loadStudents();
+    void (async () => {
+      setLoading(true);
+      try {
+        const [allStudents, allScores] = await Promise.all([
+          api<Student[]>("/api/students"),
+          api<(Score & { classScore: number; examScore: number })[]>("/api/scores")
+        ]);
+        const classStudents = allStudents.filter((student) => student.class === selectedClass);
+        setStudents(classStudents);
+        const existing: Record<number, { classScore: string; examScore: string }> = {};
+        for (const student of classStudents) {
+          const record = allScores.find((score) => score.studentId === student.id && score.subject === subject && score.term === term);
+          existing[student.id] = {
+            classScore: record ? String(record.classScore ?? "") : "",
+            examScore: record ? String(record.examScore ?? "") : ""
+          };
+        }
+        setScores(existing);
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Could not load scores");
+      } finally {
+        setLoading(false);
+      }
+    })();
   }, [selectedClass, subject, term]);
 
-  const handleScoreChange = (studentId: string, field: string, value: string) => {
-    setScores(prev => ({
-      ...prev,
-      [studentId]: { ...prev[studentId], [field]: value }
+  function update(studentId: number, field: "classScore" | "examScore", value: string) {
+    const max = field === "classScore" ? 30 : 70;
+    const parsed = value === "" ? "" : String(Math.min(max, Math.max(0, Number(value))));
+    setScores((current) => ({
+      ...current,
+      [studentId]: { ...current[studentId], [field]: parsed }
     }));
-  };
+  }
 
-  const saveScores = async () => {
+  async function save() {
     setSaving(true);
+    setMessage("");
     try {
-      for (const student of students) {
-        const score = scores[student.id] || {};
-        if (!score.cat1 && !score.cat2 && !score.project && !score.exam) continue;
-
-        const scoreData = {
-          studentId: student.id,
-          studentName: student.name,
-          class: selectedClass,
-          subject,
-          term,
-          cat1: Number(score.cat1) || 0,
-          cat2: Number(score.cat2) || 0,
-          project: Number(score.project) || 0,
-          exam: Number(score.exam) || 0,
-          updatedAt: new Date().toISOString()
-        };
-
-        if (score.id) {
-          // Update existing score
-          await updateDoc(doc(db, "scores", score.id), scoreData);
-        } else {
-          // Create new score
-          await addDoc(collection(db, "scores"), scoreData);
-        }
-      }
-      alert("Scores saved successfully!");
-      await loadStudents();
+      const payload = students.map((student) => ({
+        studentId: student.id,
+        class: selectedClass,
+        term,
+        subject,
+        classScore: scores[student.id]?.classScore === "" ? 0 : Number(scores[student.id]?.classScore || 0),
+        examScore: scores[student.id]?.examScore === "" ? 0 : Number(scores[student.id]?.examScore || 0)
+      }));
+      await api("/api/scores", { method: "POST", body: JSON.stringify({ scores: payload }) });
+      setMessage("Scores saved successfully.");
     } catch (error) {
-      alert("Error saving scores. Please try again.");
+      setMessage(error instanceof Error ? error.message : "Could not save scores");
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
-  };
-
-  if (loading) return <div className="p-8 text-center">Loading...</div>;
+  }
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-green-800 text-white p-4 flex justify-between items-center">
-        <h1 className="text-xl font-bold">Enter Scores</h1>
-        <Link href="/dashboard" className="text-sm">← Back</Link>
-      </div>
-
-      <div className="p-4 max-w-5xl mx-auto">
-        <div className="bg-white p-4 rounded-xl shadow mb-4 grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div>
-            <label className="text-sm text-gray-600">Class</label>
-            <select value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1">
-              <option>Basic 1</option><option>Basic 2</option><option>Basic 3</option>
-              <option>Basic 4</option><option>Basic 5</option><option>Basic 6</option>
-              <option>JHS 1</option><option>JHS 2</option><option>JHS 3</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-sm text-gray-600">Subject</label>
-            <select value={subject} onChange={(e) => setSubject(e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1">
-              {SUBJECTS.map(sub => <option key={sub}>{sub}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="text-sm text-gray-600">Term</label>
-            <select value={term} onChange={(e) => setTerm(e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1">
-              <option>Term 1</option><option>Term 2</option><option>Term 3</option>
-            </select>
+    <main className="app-shell">
+      <aside className="sidebar"><div className="school-brand"><div className="brand-mark">GB</div><div><strong>Ghana Basic</strong><span>School System</span></div></div><nav><Link className="nav-link" href="/dashboard">Overview</Link><Link className="nav-link" href="/students">Students</Link><Link className="nav-link" href="/attendance">Attendance</Link><Link className="nav-link active" href="/scores">Scores</Link><Link className="nav-link" href="/reports">Terminal Reports</Link></nav></aside>
+      <section className="workspace">
+        <header className="workspace-header"><div><p className="eyebrow">Academic assessment</p><h1>Scores & Assessments</h1></div><Link className="button button-quiet" href="/dashboard">← Dashboard</Link></header>
+        {message && <div className="alert" role="status">{message}</div>}
+        <div className="filter-grid">
+          <label>Class<select value={selectedClass} onChange={(event) => setSelectedClass(event.target.value)}>{CLASSES.map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label>Subject<select value={subject} onChange={(event) => setSubject(event.target.value)}>{SUBJECTS.map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label>Term<select value={term} onChange={(event) => setTerm(event.target.value)}><option>Term 1</option><option>Term 2</option><option>Term 3</option></select></label>
+        </div>
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>Student</th><th>Class Score (30)</th><th>Examination Score (70)</th><th>Total (100)</th></tr></thead>
+              <tbody>
+                {loading ? <tr><td colSpan={4} className="empty-cell">Loading students...</td></tr> :
+                  students.length === 0 ? <tr><td colSpan={4} className="empty-cell">No students in this class</td></tr> :
+                  students.map((student) => {
+                    const classScore = Number(scores[student.id]?.classScore || 0);
+                    const examScore = Number(scores[student.id]?.examScore || 0);
+                    return <tr key={student.id}><td><strong>{student.name}</strong><span className="table-meta">{student.admissionNo}</span></td><td><input className="score-input" type="number" min="0" max="30" value={scores[student.id]?.classScore || ""} onChange={(event) => update(student.id, "classScore", event.target.value)} /></td><td><input className="score-input" type="number" min="0" max="70" value={scores[student.id]?.examScore || ""} onChange={(event) => update(student.id, "examScore", event.target.value)} /></td><td><strong>{classScore + examScore}</strong></td></tr>;
+                  })}
+              </tbody>
+            </table>
           </div>
         </div>
-
-        <div className="bg-white rounded-xl shadow overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-100">
-              <tr>
-                <th className="p-3 text-left">Student Name</th>
-                <th className="p-3 text-center">CAT 1<br/><span className="text-xs font-normal">(10)</span></th>
-                <th className="p-3 text-center">CAT 2<br/><span className="text-xs font-normal">(10)</span></th>
-                <th className="p-3 text-center">Project<br/><span className="text-xs font-normal">(10)</span></th>
-                <th className="p-3 text-center">Exam<br/><span className="text-xs font-normal">(70)</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {students.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="p-6 text-center text-gray-500">
-                    No students found in {selectedClass}
-                  </td>
-                </tr>
-              ) : (
-                students.map(s => (
-                  <tr key={s.id} className="border-t hover:bg-gray-50">
-                    <td className="p-3 font-medium">{s.name}</td>
-                    <td className="p-3 text-center">
-                      <input type="number" min="0" max="10" className="w-16 border rounded px-2 py-1 text-center" 
-                        value={scores[s.id]?.cat1 || ""} 
-                        onChange={(e) => handleScoreChange(s.id, "cat1", e.target.value)} />
-                    </td>
-                    <td className="p-3 text-center">
-                      <input type="number" min="0" max="10" className="w-16 border rounded px-2 py-1 text-center" 
-                        value={scores[s.id]?.cat2 || ""} 
-                        onChange={(e) => handleScoreChange(s.id, "cat2", e.target.value)} />
-                    </td>
-                    <td className="p-3 text-center">
-                      <input type="number" min="0" max="10" className="w-16 border rounded px-2 py-1 text-center" 
-                        value={scores[s.id]?.project || ""} 
-                        onChange={(e) => handleScoreChange(s.id, "project", e.target.value)} />
-                    </td>
-                    <td className="p-3 text-center">
-                      <input type="number" min="0" max="70" className="w-16 border rounded px-2 py-1 text-center" 
-                        value={scores[s.id]?.exam || ""} 
-                        onChange={(e) => handleScoreChange(s.id, "exam", e.target.value)} />
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <button
-          onClick={saveScores}
-          disabled={saving || students.length === 0}
-          className="mt-4 w-full bg-green-700 text-white py-3 rounded-lg font-semibold disabled:opacity-50"
-        >
-          {saving ? "Saving..." : "Save Scores"}
-        </button>
-      </div>
-    </div>
+        <button className="button button-primary save-button" onClick={save} disabled={saving || loading || students.length === 0}>{saving ? "Saving..." : "Save assessments"}</button>
+      </section>
+    </main>
   );
 }

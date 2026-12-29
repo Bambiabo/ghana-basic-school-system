@@ -1,13 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
-
-const API_URL = "https://ghana-basic-school-system.onrender.com";
+import { useRouter } from "next/navigation";
+import { api } from "@/lib/api";
 
 export default function ForgotPasswordPage() {
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState<1 | 2>(1);
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -15,97 +14,63 @@ export default function ForgotPasswordPage() {
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
-  const sendCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
+  async function sendCode(event: React.FormEvent) {
+    event.preventDefault();
     setLoading(true);
+    setError("");
     try {
-      const res = await fetch(`${API_URL}/api/forgot-password`, {
+      await api("/api/forgot-password", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email })
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed to send code");
-        setLoading(false);
-        return;
-      }
       setStep(2);
     } catch (err) {
-      setError("Network error");
+      setError(err instanceof Error ? err.message : "Could not send reset code");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  };
+  }
 
-  const resetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
+  async function resetPassword(event: React.FormEvent) {
+    event.preventDefault();
     setLoading(true);
+    setError("");
     try {
-      const res = await fetch(`${API_URL}/api/reset-password`, {
+      await api("/api/reset-password", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, code, newPassword }),
+        body: JSON.stringify({ email, code, newPassword })
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Reset failed");
-        setLoading(false);
-        return;
-      }
-      alert("Password reset successfully. Please login.");
       router.push("/login");
     } catch (err) {
-      setError("Network error");
+      setError(err instanceof Error ? err.message : "Password reset failed");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  };
+  }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-800 to-green-900 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md">
-        <div className="text-center mb-6">
-          <h1 className="text-2xl font-bold text-gray-800">Reset Password</h1>
+    <main className="auth-page">
+      <div className="auth-card">
+        <div className="brand-lockup">
+          <div className="brand-mark" aria-hidden="true">GB</div>
+          <div><p className="eyebrow">Ghana Basic School</p><h1>Reset password</h1></div>
         </div>
-
-        {error && (
-          <div className="bg-red-50 text-red-700 text-sm p-3 rounded-lg border border-red-200 mb-4">
-            {error}
-          </div>
-        )}
-
+        {error && <div className="alert alert-error" role="alert">{error}</div>}
         {step === 1 ? (
-          <form onSubmit={sendCode} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full border border-gray-300 rounded-lg px-4 py-3" required />
-            </div>
-            <button type="submit" disabled={loading} className="w-full bg-green-700 hover:bg-green-800 text-white font-semibold py-3 rounded-lg">
-              {loading ? "Sending..." : "Send Reset Code"}
-            </button>
+          <form onSubmit={sendCode} className="form-stack">
+            <label>Email address<input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@school.edu.gh" /></label>
+            <button className="button button-primary" type="submit" disabled={loading}>{loading ? "Sending..." : "Send reset code"}</button>
           </form>
         ) : (
-          <form onSubmit={resetPassword} className="space-y-4">
-            <p className="text-sm text-gray-600">Enter the code sent to <strong>{email}</strong></p>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Reset Code</label>
-              <input type="text" value={code} onChange={(e) => setCode(e.target.value)} className="w-full border border-gray-300 rounded-lg px-4 py-3 text-center" placeholder="000000" maxLength={6} required />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">New Password</label>
-              <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full border border-gray-300 rounded-lg px-4 py-3" required />
-            </div>
-            <button type="submit" disabled={loading} className="w-full bg-green-700 hover:bg-green-800 text-white font-semibold py-3 rounded-lg">
-              {loading ? "Resetting..." : "Reset Password"}
-            </button>
+          <form onSubmit={resetPassword} className="form-stack">
+            <p className="form-help">Enter the code sent to <strong>{email}</strong>.</p>
+            <label>Reset code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="000000" /></label>
+            <label>New password<input type="password" minLength={10} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Strong password" /></label>
+            <button className="button button-primary" type="submit" disabled={loading}>{loading ? "Resetting..." : "Reset password"}</button>
           </form>
         )}
-
-        <p className="text-center text-sm text-gray-600 mt-5">
-          <Link href="/login" className="text-green-700 font-medium hover:underline">Back to Login</Link>
-        </p>
+        <p className="auth-links"><Link href="/login">Back to sign in</Link></p>
       </div>
-    </div>
+    </main>
   );
 }
