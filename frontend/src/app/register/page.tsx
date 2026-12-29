@@ -5,7 +5,12 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 
 export default function RegisterPage() {
-  const [name, setName] = useState("");
+  const [adminName, setAdminName] = useState("");
+  const [schoolName, setSchoolName] = useState("");
+  const [schoolType, setSchoolType] = useState("Basic");
+  const [region, setRegion] = useState("");
+  const [district, setDistrict] = useState("");
+  const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -21,7 +26,7 @@ export default function RegisterPage() {
     try {
       await api("/api/send-verification", {
         method: "POST",
-        body: JSON.stringify({ name, email })
+        body: JSON.stringify({ name: adminName, email })
       });
       setStep(2);
     } catch (err) {
@@ -37,14 +42,14 @@ export default function RegisterPage() {
     setError("");
     setSuccess("");
     try {
-      const result = await api<{ status: string }>("/api/verify-and-register", {
+      const result = await api<{ status: string }>("/api/register-school", {
         method: "POST",
-        body: JSON.stringify({ name, email, password, code, role: "Teacher" })
+        body: JSON.stringify({ schoolName, schoolType, region, district, phone, adminName, email, password, code })
       });
       setSuccess(
         result.status === "approved"
-          ? "Account created. You can now sign in."
-          : "Account created. An administrator must approve it before sign-in."
+          ? "School and administrator account created. You can now sign in."
+          : "School and administrator account created."
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed");
@@ -70,12 +75,34 @@ export default function RegisterPage() {
         ) : step === 1 ? (
           <form onSubmit={sendCode} className="form-stack">
             <label>
-              Full name
-              <input required value={name} onChange={(event) => setName(event.target.value)} placeholder="Enter your full name" />
+              School name
+              <input required value={schoolName} onChange={(event) => setSchoolName(event.target.value)} placeholder="Vibrant Educational Complex" />
+              </label>
+              <label>
+              School type
+              <select value={schoolType} onChange={(event)=>setSchoolType(event.target.value)}>
+                <option>Nursery / KG</option><option>Basic</option><option>Basic and JHS</option>
+              </select>
+              </label>
+              <label>
+              Region
+              <input required value={region} onChange={(event)=>setRegion(event.target.value)} placeholder="e.g. Greater Accra" />
+              </label>
+              <label>
+              District
+              <input required value={district} onChange={(event)=>setDistrict(event.target.value)} placeholder="District" />
+              </label>
+              <label>
+              Administrator name
+              <input required value={adminName} onChange={(event) => setAdminName(event.target.value)} placeholder="Enter the administrator's full name" />
             </label>
             <label>
               Email address
               <input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@school.edu.gh" />
+            </label>
+            <label>
+              School phone
+              <input type="tel" value={phone} onChange={(event)=>setPhone(event.target.value)} placeholder="+233..." />
             </label>
             <button className="button button-primary" type="submit" disabled={loading}>
               {loading ? "Sending code..." : "Send verification code"}

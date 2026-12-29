@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getSessionUser, getToken } from "@/lib/api";
 
-type UserRecord={id:number;name:string;email:string;role:"Admin"|"Teacher";status:string;created_at:string};
+type UserRecord={id:number;name:string;email:string;role:"Admin"|"Teacher"|"School Admin"|"Head/Proprietor"|"Accountant"|"Parent";status:string;created_at:string};
 
 export default function AdminPage(){
  const [users,setUsers]=useState<UserRecord[]>([]);
@@ -15,7 +15,8 @@ export default function AdminPage(){
  async function load(){setLoading(true);try{setUsers(await api<UserRecord[]>("/api/all-users"));}catch(error){setMessage(error instanceof Error?error.message:"Could not load users");}finally{setLoading(false);} }
  useEffect(()=>{
   if(!getToken())router.replace("/login");
-  if(getSessionUser()?.role!=="Admin"){router.replace("/dashboard");return;}
+  const role=getSessionUser()?.role;
+  if(role!=="Admin"&&role!=="School Admin"&&role!=="Head/Proprietor"){router.replace("/dashboard");return;}
   void (async()=>{try{setUsers(await api<UserRecord[]>("/api/all-users"));}catch(error){setMessage(error instanceof Error?error.message:"Could not load users");}finally{setLoading(false);}})();
  },[router]);
  async function action(path:string,userId:number){try{await api(path,{method:"POST",body:JSON.stringify({userId})});await load();}catch(error){setMessage(error instanceof Error?error.message:"Action failed");}}

@@ -56,7 +56,8 @@ export default function StudentsPage() {
     (selectedClass === "All" || student.class === selectedClass) &&
     (!search.trim() || `${student.name} ${student.admissionNo}`.toLowerCase().includes(search.toLowerCase()))
   );
-  const isAdmin = getSessionUser()?.role === "Admin";
+  const role=getSessionUser()?.role;
+  const isAdmin = role === "Admin" || role === "School Admin" || role === "Head/Proprietor";
 
   return (
     <main className="app-shell">

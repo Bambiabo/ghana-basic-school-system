@@ -24,7 +24,7 @@ export default function FeesPage(){
  const [paymentForm,setPaymentForm]=useState({studentId:"",feeStructureId:"",amount:"",paymentMethod:"Cash",reference:""});
  const router=useRouter();
 
- useEffect(()=>{ if(!getToken()){router.replace("/login");return;} if(getSessionUser()?.role!=="Admin"){router.replace("/dashboard");return;} void load(); },[router]);
+ useEffect(()=>{ if(!getToken()){router.replace("/login");return;} const role=getSessionUser()?.role;if(role!=="Admin"&&role!=="School Admin"&&role!=="Head/Proprietor"&&role!=="Accountant"){router.replace("/dashboard");return;} void load(); },[router]);
  async function load(){
   try{
    const [feeData,studentData,statementData,paymentData,summaryData]=await Promise.all([

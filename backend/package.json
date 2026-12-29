@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "node src/index.js",
     "start": "node src/index.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "migrate:vibrant": "node scripts/migrate-vibrant.js"
   },
   "dependencies": {
     "express": "^4.18.2",

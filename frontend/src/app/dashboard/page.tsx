@@ -44,8 +44,9 @@ export default function DashboardPage() {
           <Link className="nav-link" href="/attendance">Attendance</Link>
           <Link className="nav-link" href="/scores">Scores</Link>
           <Link className="nav-link" href="/reports">Terminal Reports</Link>
-          {user.role === "Admin" && <Link className="nav-link" href="/fees">Fees Management</Link>}
-          {user.role === "Admin" && <Link className="nav-link" href="/admin">Administration</Link>}
+          {(user.role === "Admin" || user.role === "School Admin" || user.role === "Head/Proprietor" || user.role === "Accountant") && <Link className="nav-link" href="/fees">Fees Management</Link>}
+          {(user.role === "Admin" || user.role === "School Admin" || user.role === "Head/Proprietor") && <Link className="nav-link" href="/admin">Administration</Link>}
+          {user.platformAdmin && <Link className="nav-link" href="/platform">Platform Admin</Link>}
         </nav>
         <button className="button button-quiet" onClick={logout}>Sign out</button>
       </aside>
@@ -62,7 +63,7 @@ export default function DashboardPage() {
         <section>
           <div className="section-heading"><div><p className="eyebrow">Quick access</p><h2>School operations</h2></div></div>
           <div className="dashboard-grid">
-            {cards.filter((card) => !card.adminOnly || user.role === "Admin").map((card) => (
+            {cards.filter((card) => !card.adminOnly || user.role === "Admin" || user.role === "School Admin" || user.role === "Head/Proprietor" || user.role === "Accountant").map((card) => (
               <Link className="dashboard-card" key={card.title} href={card.href}>
                 <div className="card-icon" aria-hidden="true">{card.icon}</div>
                 <div><h3>{card.title}</h3><p>{card.description}</p></div>

@@ -5,7 +5,9 @@ export type SessionUser = {
   id: number;
   name: string;
   email: string;
-  role: "Admin" | "Teacher";
+  role: "Admin" | "Teacher" | "School Admin" | "Head/Proprietor" | "Accountant" | "Parent";
+  schoolId?: string | null;
+  platformAdmin?: boolean;
 };
 
 export function getToken() {
