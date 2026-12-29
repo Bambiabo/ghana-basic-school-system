@@ -1,13 +1,5 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { getToken } from "@/lib/api";
-
-export default function HomePage() {
-  const router = useRouter();
-  useEffect(() => {
-    router.replace(getToken() ? "/dashboard" : "/login");
-  }, [router]);
-  return <main className="loading-state">Loading Ghana Basic School...</main>;
+export default function Home() {
+  redirect("/login");
 }

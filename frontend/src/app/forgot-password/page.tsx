@@ -2,75 +2,90 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { SCHOOL } from "@/lib/school";
+import { sendPasswordResetEmail } from "firebase/auth";
+import { auth } from "@/lib/firebase";
 
 export default function ForgotPasswordPage() {
-  const [step, setStep] = useState<1 | 2>(1);
   const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
-  const [newPassword, setNewPassword] = useState("");
   const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
-  const router = useRouter();
 
-  async function sendCode(event: React.FormEvent) {
-    event.preventDefault();
-    setLoading(true);
+  const sendReset = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError("");
+    setLoading(true);
     try {
-      await api("/api/forgot-password", {
-        method: "POST",
-        body: JSON.stringify({ email })
-      });
-      setStep(2);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send reset code");
+      await sendPasswordResetEmail(auth, email.trim());
+      setSent(true);
+    } catch (err: any) {
+      const code = err?.code || "";
+      if (code === "auth/invalid-email") {
+        setError("Please enter a valid email address.");
+      } else if (code === "auth/user-not-found") {
+        // Don't reveal whether an account exists.
+        setSent(true);
+      } else if (code === "auth/too-many-requests") {
+        setError("Too many attempts. Please wait a few minutes and try again.");
+      } else if (code === "auth/network-request-failed") {
+        setError("Network error. Check your internet connection.");
+      } else {
+        setError("Could not send the reset email. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
-  }
-
-  async function resetPassword(event: React.FormEvent) {
-    event.preventDefault();
-    setLoading(true);
-    setError("");
-    try {
-      await api("/api/reset-password", {
-        method: "POST",
-        body: JSON.stringify({ email, code, newPassword })
-      });
-      router.push("/login");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Password reset failed");
-    } finally {
-      setLoading(false);
-    }
-  }
+  };
 
   return (
-    <main className="auth-page">
-      <div className="auth-card">
-        <div className="brand-lockup">
-          <div className="brand-mark" aria-hidden="true">GB</div>
-          <div><p className="eyebrow">Ghana Basic School</p><h1>Reset password</h1></div>
+    <div className="min-h-screen bg-gradient-to-br from-indigo-900 to-indigo-950 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md">
+        <div className="text-center mb-6">
+          <img src={SCHOOL.logo} alt={`${SCHOOL.name} crest`} className="w-24 h-24 mx-auto mb-3" />
+          <h1 className="text-2xl font-bold text-gray-800">Reset Password</h1>
+          <p className="text-gray-500 mt-1">{SCHOOL.name}</p>
         </div>
-        {error && <div className="alert alert-error" role="alert">{error}</div>}
-        {step === 1 ? (
-          <form onSubmit={sendCode} className="form-stack">
-            <label>Email address<input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@school.edu.gh" /></label>
-            <button className="button button-primary" type="submit" disabled={loading}>{loading ? "Sending..." : "Send reset code"}</button>
-          </form>
+
+        {sent ? (
+          <div className="text-center">
+            <p className="text-gray-700 mb-6">
+              If an account exists for <strong>{email}</strong>, a password reset link has been sent.
+              Check your inbox (and spam folder), then follow the link to choose a new password.
+            </p>
+            <Link href="/login" className="bg-indigo-800 text-white px-6 py-2 rounded-lg inline-block">
+              Back to Login
+            </Link>
+          </div>
         ) : (
-          <form onSubmit={resetPassword} className="form-stack">
-            <p className="form-help">Enter the code sent to <strong>{email}</strong>.</p>
-            <label>Reset code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="000000" /></label>
-            <label>New password<input type="password" minLength={10} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Strong password" /></label>
-            <button className="button button-primary" type="submit" disabled={loading}>{loading ? "Resetting..." : "Reset password"}</button>
-          </form>
+          <>
+            {error && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg mb-4">{error}</div>}
+            <form onSubmit={sendReset} className="space-y-5">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full border rounded-lg px-4 py-3"
+                  placeholder="your@email.com"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-indigo-800 text-white font-semibold py-3 rounded-lg hover:bg-indigo-900 disabled:opacity-50"
+              >
+                {loading ? "Sending..." : "Send Reset Link"}
+              </button>
+            </form>
+            <p className="text-center text-sm text-gray-600 mt-6">
+              <Link href="/login" className="text-indigo-800 hover:underline">Back to Login</Link>
+            </p>
+          </>
         )}
-        <p className="auth-links"><Link href="/login">Back to sign in</Link></p>
       </div>
-    </main>
+    </div>
   );
 }

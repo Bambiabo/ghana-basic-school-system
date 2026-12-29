@@ -1,0 +1,124 @@
+rules_version = '2';
+
+// Ghana Basic School System - Firestore security rules
+// Only staff approved by the school admin can read or change school data.
+// Only admins can approve, revoke or delete staff accounts.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function profilePath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+    function hasProfile() {
+      return signedIn() && exists(profilePath());
+    }
+    function isDesignatedAdminEmail() {
+      return signedIn() && request.auth.token.email != null
+        && request.auth.token.email.lower() in ['vibcokids@gmail.com', 'bambiabo.tech@gmail.com'];
+    }
+    function approved() {
+      return isDesignatedAdminEmail() || (hasProfile() && get(profilePath()).data.status == 'approved');
+    }
+    function isAdmin() {
+      return isDesignatedAdminEmail() || (approved() && get(profilePath()).data.role == 'admin');
+    }
+    function canManageFees() {
+      return isAdmin() || (approved() && get(profilePath()).data.role in ['admin', 'bursar']);
+    }
+    function validAssessment(data) {
+      return data.classScore is number
+        && data.classScore >= 0
+        && data.classScore <= 30
+        && data.examScore is number
+        && data.examScore >= 0
+        && data.examScore <= 70
+        && data.classScore + data.examScore <= 100;
+    }
+    function validLegacyScoreMigration() {
+      return !resource.data.keys().hasAny(['classScore', 'examScore'])
+        && resource.data.keys().hasAll(['cat1', 'cat2', 'project', 'exam'])
+        && resource.data.cat1 is number
+        && resource.data.cat1 >= 0
+        && resource.data.cat1 <= 10
+        && resource.data.cat2 is number
+        && resource.data.cat2 >= 0
+        && resource.data.cat2 <= 10
+        && resource.data.project is number
+        && resource.data.project >= 0
+        && resource.data.project <= 10
+        && resource.data.exam is number
+        && resource.data.exam >= 0
+        && resource.data.exam <= 70
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['classScore', 'examScore'])
+        && request.resource.data.classScore == resource.data.cat1 + resource.data.cat2 + resource.data.project
+        && request.resource.data.examScore == resource.data.exam;
+    }
+
+    // Staff profiles, stored at users/{uid}
+    match /users/{userId} {
+      // A user may read their own profile; admins may read all profiles.
+      allow read: if (signedIn() && request.auth.uid == userId) || isAdmin();
+      // Self-registration: designated admin emails register with admin/approved, others start as pending teacher.
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && (
+          (request.resource.data.role == 'teacher' && request.resource.data.status == 'pending')
+          || (isDesignatedAdminEmail() && request.resource.data.role == 'admin' && request.resource.data.status == 'approved')
+        );
+      // Admins manage everything else (approve, revoke, migrate, delete).
+      allow create, update, delete: if isAdmin();
+    }
+
+    // School records
+    match /students/{docId} {
+      allow read, create, update: if approved();
+      allow delete: if isAdmin();
+    }
+    match /scores/{docId} {
+      allow read: if approved();
+      allow create: if approved() && validAssessment(request.resource.data);
+      allow update: if approved()
+        && (validAssessment(request.resource.data) || validLegacyScoreMigration());
+      allow delete: if approved();
+    }
+    match /attendance/{docId} {
+      allow read, write: if approved();
+    }
+    match /comments/{docId} {
+      allow read, write: if approved();
+    }
+
+    // School fees (admins and bursars only)
+    match /feeStructures/{docId} {
+      allow read: if canManageFees();
+      allow write: if isAdmin();
+    }
+    match /studentFees/{docId} {
+      allow read, write: if canManageFees();
+    }
+    match /payments/{docId} {
+      allow read: if canManageFees();
+      // Payments are recorded by the signed-in staff member and start un-voided.
+      allow create: if canManageFees()
+        && request.resource.data.recordedBy == request.auth.uid
+        && request.resource.data.voided == false
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0;
+      // Only an admin can void a payment, and only the void fields may change.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voided', 'voidReason', 'voidedAt'])
+        && request.resource.data.voided == true;
+      // Payments are never deleted, keeping a full audit trail.
+      allow delete: if false;
+    }
+
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

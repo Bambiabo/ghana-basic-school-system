@@ -1,52 +1,893 @@
 "use client";
 
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { api, getSessionUser, getToken } from "@/lib/api";
+import {
+  addDoc,
+  collection,
+  doc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
+import { SCHOOL, CLASSES } from "@/lib/school";
 
-type FeeStructure={id:number;name:string;academicYear:string;term:string;class:string|null;amount:number|string;active:boolean};
-type Student={id:number;name:string;admissionNo:string;class:string};
-type Statement={studentId:number;name:string;admissionNo:string;class:string;feeStructureId:number;feeName:string;academicYear:string;term:string;amountDue:number|string;amountPaid:number|string;balance:number|string};
-type Payment={id:number;amount:number|string;paymentMethod:string;reference:string|null;receiptNo:string;paidAt:string;studentId:number;studentName:string;admissionNo:string;feeName:string|null};
-type Summary={totalBilled:string;totalCollected:string;totalOutstanding:string;paymentCount:string};
+const TERMS = ["Term 1", "Term 2", "Term 3"];
+const METHODS = ["Cash", "Mobile Money", "Bank Deposit", "Cheque"];
 
-export default function FeesPage(){
- const [structures,setStructures]=useState<FeeStructure[]>([]);
- const [students,setStudents]=useState<Student[]>([]);
- const [statements,setStatements]=useState<Statement[]>([]);
- const [payments,setPayments]=useState<Payment[]>([]);
- const [summary,setSummary]=useState<Summary|null>(null);
- const [message,setMessage]=useState("");
- const [tab,setTab]=useState<"overview"|"structures"|"payments"|"statements">("overview");
- const [structureForm,setStructureForm]=useState({name:"",academicYear:"2026/2027",term:"Term 1",class:"",amount:""});
- const [assignForm,setAssignForm]=useState({feeStructureId:"",class:"",studentId:""});
- const [paymentForm,setPaymentForm]=useState({studentId:"",feeStructureId:"",amount:"",paymentMethod:"Cash",reference:""});
- const router=useRouter();
+type FeeItem = { name: string; amount: number };
+type FeeStructure = { id: string; year: string; term: string; class: string; items: FeeItem[]; total: number };
+type StudentFee = { id: string; studentId: string; arrears: number; discount: number; note?: string };
+type Payment = {
+  id: string;
+  receiptNo: string;
+  studentId: string;
+  studentName: string;
+  admissionNumber?: string;
+  class: string;
+  year: string;
+  term: string;
+  amount: number;
+  method: string;
+  reference?: string;
+  paidBy?: string;
+  note?: string;
+  date: string;
+  recordedBy: string;
+  recordedByName?: string;
+  createdAt: string;
+  voided?: boolean;
+  voidReason?: string;
+};
 
- useEffect(()=>{ if(!getToken()){router.replace("/login");return;} const role=getSessionUser()?.role;if(role!=="Admin"&&role!=="School Admin"&&role!=="Head/Proprietor"&&role!=="Accountant"){router.replace("/dashboard");return;} void load(); },[router]);
- async function load(){
-  try{
-   const [feeData,studentData,statementData,paymentData,summaryData]=await Promise.all([
-    api<FeeStructure[]>("/api/fee-structures"),api<Student[]>("/api/students"),api<Statement[]>("/api/fees/statements"),api<Payment[]>("/api/fees/payments"),api<Summary>("/api/fees/summary")
-   ]);
-   setStructures(feeData);setStudents(studentData);setStatements(statementData);setPayments(paymentData);setSummary(summaryData);
-  }catch(error){setMessage(error instanceof Error?error.message:"Could not load fees data");}
- }
- function money(value:number|string|undefined){const number=Number(value||0);return `GH₵ ${number.toLocaleString("en-GH",{minimumFractionDigits:2,maximumFractionDigits:2})}`;}
- async function createStructure(event:React.FormEvent){event.preventDefault();setMessage("");try{await api("/api/fee-structures",{method:"POST",body:JSON.stringify({...structureForm,class:structureForm.class||null,amount:Number(structureForm.amount)})});setStructureForm({name:"",academicYear:"2026/2027",term:"Term 1",class:"",amount:""});await load();setMessage("Fee structure created.");}catch(error){setMessage(error instanceof Error?error.message:"Could not create fee structure");}}
- async function assignFees(event:React.FormEvent){event.preventDefault();setMessage("");try{await api("/api/fees/assign",{method:"POST",body:JSON.stringify({feeStructureId:Number(assignForm.feeStructureId),class:assignForm.class||undefined,studentIds:assignForm.studentId?[Number(assignForm.studentId)]:undefined})});await load();setMessage("Fee assigned successfully.");}catch(error){setMessage(error instanceof Error?error.message:"Could not assign fee");}}
- async function recordPayment(event:React.FormEvent){event.preventDefault();setMessage("");try{const payment=await api<{receiptNo:string}>("/api/fees/payments",{method:"POST",body:JSON.stringify({...paymentForm,studentId:Number(paymentForm.studentId),feeStructureId:paymentForm.feeStructureId?Number(paymentForm.feeStructureId):null,amount:Number(paymentForm.amount)})});setPaymentForm({studentId:"",feeStructureId:"",amount:"",paymentMethod:"Cash",reference:""});await load();setMessage(`Payment recorded. Receipt ${payment.receiptNo}`);}catch(error){setMessage(error instanceof Error?error.message:"Could not record payment");}}
+const cedi = (n: number) =>
+  "GH₵ " + (Number.isFinite(n) ? n : 0).toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
- return (
- <main className="app-shell"><aside className="sidebar"><div className="school-brand"><div className="brand-mark">GB</div><div><strong>Ghana Basic</strong><span>School System</span></div></div><nav><Link className="nav-link" href="/dashboard">Overview</Link><Link className="nav-link" href="/students">Students</Link><Link className="nav-link" href="/attendance">Attendance</Link><Link className="nav-link" href="/scores">Scores</Link><Link className="nav-link" href="/reports">Terminal Reports</Link><Link className="nav-link active" href="/fees">Fees Management</Link><Link className="nav-link" href="/admin">Administration</Link></nav></aside>
- <section className="workspace"><header className="workspace-header"><div><p className="eyebrow">Finance</p><h1>Fees Management</h1></div><Link className="button button-quiet" href="/dashboard">← Dashboard</Link></header>
- {message&&<div className="alert" role="status">{message}</div>}
- <div className="tabs" role="tablist"><button className={tab==="overview"?"active":""} onClick={()=>setTab("overview")}>Overview</button><button className={tab==="structures"?"active":""} onClick={()=>setTab("structures")}>Fee Structures</button><button className={tab==="payments"?"active":""} onClick={()=>setTab("payments")}>Payments & Receipts</button><button className={tab==="statements"?"active":""} onClick={()=>setTab("statements")}>Student Statements</button></div>
- {tab==="overview"&&<><div className="metric-grid"><article className="metric-card"><span>Total billed</span><strong>{summary?money(summary.totalBilled):"—"}</strong></article><article className="metric-card"><span>Total collected</span><strong>{summary?money(summary.totalCollected):"—"}</strong></article><article className="metric-card"><span>Outstanding</span><strong>{summary?money(summary.totalOutstanding):"—"}</strong></article><article className="metric-card"><span>Payments</span><strong>{summary?.paymentCount||0}</strong></article></div><div className="panel"><h2>Recent payments</h2><div className="table-scroll"><table><thead><tr><th>Receipt</th><th>Student</th><th>Fee</th><th>Amount</th><th>Method</th></tr></thead><tbody>{payments.slice(0,8).map((payment)=><tr key={payment.id}><td><strong>{payment.receiptNo}</strong></td><td>{payment.studentName}</td><td>{payment.feeName||"General payment"}</td><td>{money(payment.amount)}</td><td>{payment.paymentMethod}</td></tr>)}</tbody></table></div></div></>}
- {tab==="structures"&&<><form className="panel form-grid" onSubmit={createStructure}><h2 className="form-span">Create fee structure</h2><label>Fee name<input required value={structureForm.name} onChange={(event)=>setStructureForm({...structureForm,name:event.target.value})} placeholder="Term tuition" /></label><label>Academic year<input required value={structureForm.academicYear} onChange={(event)=>setStructureForm({...structureForm,academicYear:event.target.value})} /></label><label>Term<select value={structureForm.term} onChange={(event)=>setStructureForm({...structureForm,term:event.target.value})}><option>Term 1</option><option>Term 2</option><option>Term 3</option></select></label><label>Class<option>All classes</option><select value={structureForm.class} onChange={(event)=>setStructureForm({...structureForm,class:event.target.value})}>{["","Basic 1","Basic 2","Basic 3","Basic 4","Basic 5","Basic 6","JHS 1","JHS 2","JHS 3"].map((item)=><option value={item} key={item||"all"}>{item||"All classes"}</option>)}</select></label><label>Amount (GH₵)<input type="number" min="0" step="0.01" required value={structureForm.amount} onChange={(event)=>setStructureForm({...structureForm,amount:event.target.value})} /></label><button className="button button-primary form-span" type="submit">Create fee structure</button></form><div className="table-card"><div className="table-scroll"><table><thead><tr><th>Fee</th><th>Academic year</th><th>Term</th><th>Class</th><th>Amount</th></tr></thead><tbody>{structures.map((structure)=><tr key={structure.id}><td><strong>{structure.name}</strong></td><td>{structure.academicYear}</td><td>{structure.term}</td><td>{structure.class||"All classes"}</td><td>{money(structure.amount)}</td></tr>)}</tbody></table></div></div><form className="panel form-grid" onSubmit={assignFees}><h2 className="form-span">Assign fees</h2><label>Fee structure<select required value={assignForm.feeStructureId} onChange={(event)=>setAssignForm({...assignForm,feeStructureId:event.target.value})}><option value="">Select fee</option>{structures.map((structure)=><option value={structure.id} key={structure.id}>{structure.name} — {money(structure.amount)}</option>)}</select></label><label>Entire class<select value={assignForm.class} onChange={(event)=>setAssignForm({...assignForm,class:event.target.value,studentId:""})}><option value="">Individual student</option>{["Basic 1","Basic 2","Basic 3","Basic 4","Basic 5","Basic 6","JHS 1","JHS 2","JHS 3"].map((item)=><option key={item}>{item}</option>)}</select></label><label>Student<select value={assignForm.studentId} onChange={(event)=>setAssignForm({...assignForm,studentId:event.target.value,class:""})}><option value="">Select student</option>{students.map((student)=><option value={student.id} key={student.id}>{student.name} — {student.class}</option>)}</select></label><button className="button button-primary form-span" type="submit">Assign fee</button></form></>}
- {tab==="payments"&&<><form className="panel form-grid" onSubmit={recordPayment}><h2 className="form-span">Record payment</h2><label>Student<select required value={paymentForm.studentId} onChange={(event)=>setPaymentForm({...paymentForm,studentId:event.target.value})}><option value="">Select student</option>{students.map((student)=><option value={student.id} key={student.id}>{student.name} — {student.admissionNo}</option>)}</select></label><label>Fee<select value={paymentForm.feeStructureId} onChange={(event)=>setPaymentForm({...paymentForm,feeStructureId:event.target.value})}><option value="">General payment</option>{structures.map((structure)=><option value={structure.id} key={structure.id}>{structure.name}</option>)}</select></label><label>Amount (GH₵)<input type="number" min="0.01" step="0.01" required value={paymentForm.amount} onChange={(event)=>setPaymentForm({...paymentForm,amount:event.target.value})} /></label><label>Method<select value={paymentForm.paymentMethod} onChange={(event)=>setPaymentForm({...paymentForm,paymentMethod:event.target.value})}><option>Cash</option><option>Mobile Money</option><option>Bank Transfer</option><option>Cheque</option></select></label><label>Reference<input value={paymentForm.reference} onChange={(event)=>setPaymentForm({...paymentForm,reference:event.target.value})} placeholder="Transaction or cheque reference" /></label><button className="button button-primary form-span" type="submit">Record payment</button></form><div className="table-card"><div className="table-scroll"><table><thead><tr><th>Receipt</th><th>Student</th><th>Amount</th><th>Method</th><th>Reference</th></tr></thead><tbody>{payments.map((payment)=><tr key={payment.id}><td><strong>{payment.receiptNo}</strong></td><td>{payment.studentName}<span className="table-meta">{payment.admissionNo}</span></td><td>{money(payment.amount)}</td><td>{payment.paymentMethod}</td><td>{payment.reference||"—"}</td></tr>)}</tbody></table></div></div></>}
- {tab==="statements"&&<div className="table-card"><div className="table-scroll"><table><thead><tr><th>Student</th><th>Fee</th><th>Billed</th><th>Paid</th><th>Outstanding</th></tr></thead><tbody>{statements.map((statement)=><tr key={`${statement.studentId}-${statement.feeStructureId}`}><td><strong>{statement.name}</strong><span className="table-meta">{statement.admissionNo} · {statement.class}</span></td><td>{statement.feeName}<span className="table-meta">{statement.academicYear} · {statement.term}</span></td><td>{money(statement.amountDue)}</td><td>{money(statement.amountPaid)}</td><td><strong className={Number(statement.balance)>0?"balance":"paid"}>{money(statement.balance)}</strong></td></tr>)}</tbody></table></div></div>}
- </section></main>
- );
+const today = () => new Date().toISOString().slice(0, 10);
+
+function makeReceiptNo() {
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+  const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
+  return `VEC-${stamp}-${rand}`;
+}
+
+function yearOptions(current: string) {
+  const start = parseInt(current.split("/")[0], 10) || new Date().getFullYear();
+  return [`${start - 1}/${start}`, `${start}/${start + 1}`, `${start + 1}/${start + 2}`];
+}
+
+function printReceipt() {
+  document.body.classList.add("printing-receipt");
+  const done = () => {
+    document.body.classList.remove("printing-receipt");
+    window.removeEventListener("afterprint", done);
+  };
+  window.addEventListener("afterprint", done);
+  window.print();
+}
+
+export default function FeesPage() {
+  const { ready, profile } = useAuthGuard({ requireFees: true });
+  const admin = isAdmin(profile);
+
+  const [tab, setTab] = useState<"overview" | "structure" | "payments">("overview");
+  const [year, setYear] = useState(SCHOOL.academicYear);
+  const [term, setTerm] = useState("Term 1");
+  const [classFilter, setClassFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [search, setSearch] = useState("");
+
+  const [students, setStudents] = useState<any[]>([]);
+  const [structures, setStructures] = useState<FeeStructure[]>([]);
+  const [studentFees, setStudentFees] = useState<StudentFee[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const [payFor, setPayFor] = useState<any | null>(null);
+  const [adjustFor, setAdjustFor] = useState<any | null>(null);
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<(Payment & { balanceAfter?: number }) | null>(null);
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const [st, fs, sf, pay] = await Promise.all([
+        getDocs(collection(db, "students")),
+        getDocs(query(collection(db, "feeStructures"), where("year", "==", year), where("term", "==", term))),
+        getDocs(query(collection(db, "studentFees"), where("year", "==", year), where("term", "==", term))),
+        getDocs(query(collection(db, "payments"), where("year", "==", year), where("term", "==", term))),
+      ]);
+      setStudents(st.docs.map(d => ({ id: d.id, ...d.data() })).sort((a: any, b: any) => (a.name || "").localeCompare(b.name || "")));
+      setStructures(fs.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
+      setStudentFees(sf.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
+      setPayments(
+        pay.docs
+          .map(d => ({ id: d.id, ...(d.data() as any) }))
+          .sort((a: Payment, b: Payment) => (b.createdAt || "").localeCompare(a.createdAt || ""))
+      );
+    } catch (e) {
+      console.error(e);
+      setError("Could not load fees data. Check your connection and that your account has fees access.");
+    }
+    setLoading(false);
+  }, [year, term]);
+
+  useEffect(() => {
+    if (!ready) return;
+    (async () => {
+      await load();
+    })();
+  }, [ready, load]);
+
+  const structureByClass = useMemo(() => {
+    const m: Record<string, FeeStructure> = {};
+    structures.forEach(s => (m[s.class] = s));
+    return m;
+  }, [structures]);
+
+  const rows = useMemo(() => {
+    return students.map(s => {
+      const base = structureByClass[s.class]?.total || 0;
+      const adj = studentFees.find(f => f.studentId === s.id);
+      const arrears = adj?.arrears || 0;
+      const discount = adj?.discount || 0;
+      const due = Math.max(0, base + arrears - discount);
+      const studentPayments = payments.filter(p => p.studentId === s.id && !p.voided);
+      const paid = studentPayments.reduce((t, p) => t + (p.amount || 0), 0);
+      const balance = due - paid;
+      const status = due === 0 && paid === 0 ? "No fees set" : balance <= 0 ? "Paid" : paid > 0 ? "Part paid" : "Owing";
+      return { student: s, base, arrears, discount, due, paid, balance, status };
+    });
+  }, [students, structureByClass, studentFees, payments]);
+
+  const filteredRows = rows.filter(r => {
+    if (classFilter !== "All" && r.student.class !== classFilter) return false;
+    if (statusFilter !== "All" && r.status !== statusFilter) return false;
+    if (search) {
+      const q = search.toLowerCase();
+      if (!r.student.name?.toLowerCase().includes(q) && !r.student.admissionNumber?.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+
+  const totals = filteredRows.reduce(
+    (t, r) => ({ due: t.due + r.due, paid: t.paid + r.paid, balance: t.balance + Math.max(0, r.balance) }),
+    { due: 0, paid: 0, balance: 0 }
+  );
+  const owingCount = filteredRows.filter(r => r.balance > 0).length;
+
+  const exportCsv = () => {
+    const header = ["Name", "Admission No", "Class", "Term fees", "Arrears", "Discount", "Total due", "Paid", "Balance", "Status", "Guardian phone"];
+    const lines = filteredRows.map(r =>
+      [r.student.name, r.student.admissionNumber, r.student.class, r.base, r.arrears, r.discount, r.due, r.paid, r.balance, r.status, r.student.guardianPhone]
+        .map(v => `"${String(v ?? "").replace(/"/g, '""')}"`)
+        .join(",")
+    );
+    const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `fees-${year.replace("/", "-")}-${term.replace(" ", "")}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (!ready || loading) return <div className="p-8 text-center">Loading...</div>;
+
+  return (
+    <div className="min-h-screen bg-gray-50 text-gray-900">
+      <div className="bg-indigo-900 text-white p-4 flex justify-between items-center print:hidden">
+        <div className="flex items-center gap-3">
+          <img src={SCHOOL.logo} alt="" className="w-10 h-10 bg-white rounded-full" />
+          <h1 className="text-xl font-bold">School Fees</h1>
+        </div>
+        <Link href="/dashboard" className="text-sm">← Back to Dashboard</Link>
+      </div>
+
+      <div className="p-4 max-w-6xl mx-auto print:hidden">
+        {/* Period selectors */}
+        <div className="bg-white rounded-xl shadow p-4 mb-4 flex flex-wrap gap-3 items-end">
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Academic year</label>
+            <select value={year} onChange={e => { setLoading(true); setYear(e.target.value); }} className="border rounded-lg px-3 py-2">
+              {yearOptions(SCHOOL.academicYear).map(y => <option key={y}>{y}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Term</label>
+            <select value={term} onChange={e => { setLoading(true); setTerm(e.target.value); }} className="border rounded-lg px-3 py-2">
+              {TERMS.map(t => <option key={t}>{t}</option>)}
+            </select>
+          </div>
+          <div className="flex flex-wrap gap-2 md:ml-auto">
+            {(["overview", "structure", "payments"] as const).map(t => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={`px-4 py-2 rounded-lg text-sm font-medium ${tab === t ? "bg-indigo-900 text-white" : "bg-gray-100 text-gray-700"}`}
+              >
+                {t === "overview" ? "Students & Balances" : t === "structure" ? "Fee Structure" : "Payments"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {error && <div className="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{error}</div>}
+
+        {/* Summary cards */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+          <SummaryCard label="Expected" value={cedi(totals.due)} />
+          <SummaryCard label="Collected" value={cedi(totals.paid)} tone="green" />
+          <SummaryCard label="Outstanding" value={cedi(totals.balance)} tone="red" />
+          <SummaryCard label="Students owing" value={String(owingCount)} tone="orange" />
+        </div>
+
+        {tab === "overview" && (
+          <div className="bg-white rounded-xl shadow p-4">
+            <div className="flex flex-wrap gap-2 mb-4">
+              <input
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Search name or admission no."
+                className="border rounded-lg px-3 py-2 flex-1 min-w-[200px]"
+              />
+              <select value={classFilter} onChange={e => setClassFilter(e.target.value)} className="border rounded-lg px-3 py-2">
+                <option>All</option>
+                {CLASSES.map(c => <option key={c}>{c}</option>)}
+              </select>
+              <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="border rounded-lg px-3 py-2">
+                <option>All</option>
+                <option>Owing</option>
+                <option>Part paid</option>
+                <option>Paid</option>
+                <option>No fees set</option>
+              </select>
+              <button onClick={exportCsv} className="bg-gray-700 text-white px-3 py-2 rounded-lg text-sm">Export CSV</button>
+            </div>
+
+            {structures.length === 0 && (
+              <div className="bg-orange-50 text-orange-800 text-sm p-3 rounded-lg mb-4">
+                No fee structure set for {term}, {year}.{" "}
+                {admin ? (
+                  <button onClick={() => setTab("structure")} className="underline font-medium">Set fees now</button>
+                ) : (
+                  "Ask the admin to set the fees for this term."
+                )}
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-gray-600 border-b">
+                    <th className="py-2 pr-2">Student</th>
+                    <th className="py-2 pr-2">Class</th>
+                    <th className="py-2 pr-2 text-right">Due</th>
+                    <th className="py-2 pr-2 text-right">Paid</th>
+                    <th className="py-2 pr-2 text-right">Balance</th>
+                    <th className="py-2 pr-2">Status</th>
+                    <th className="py-2"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRows.length === 0 && (
+                    <tr><td colSpan={7} className="py-6 text-center text-gray-500">No students found</td></tr>
+                  )}
+                  {filteredRows.map(r => (
+                    <FragmentRow
+                      key={r.student.id}
+                      row={r}
+                      open={historyFor === r.student.id}
+                      payments={payments.filter(p => p.studentId === r.student.id)}
+                      onToggle={() => setHistoryFor(historyFor === r.student.id ? null : r.student.id)}
+                      onPay={() => setPayFor(r)}
+                      onAdjust={() => setAdjustFor(r)}
+                      onReceipt={p => setReceipt(p)}
+                      term={term}
+                      year={year}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === "structure" && (
+          <FeeStructureEditor
+            year={year}
+            term={term}
+            structures={structureByClass}
+            canEdit={admin}
+            onSaved={load}
+          />
+        )}
+
+        {tab === "payments" && (
+          <PaymentsList payments={payments} canVoid={admin} onReceipt={p => setReceipt(p)} onChanged={load} />
+        )}
+      </div>
+
+      {payFor && (
+        <PaymentModal
+          row={payFor}
+          year={year}
+          term={term}
+          recordedBy={profile!.uid}
+          recordedByName={profile?.name || profile?.email || ""}
+          onClose={() => setPayFor(null)}
+          onSaved={async (p, balanceAfter) => {
+            setPayFor(null);
+            await load();
+            setReceipt({ ...p, balanceAfter });
+          }}
+        />
+      )}
+
+      {adjustFor && (
+        <AdjustModal
+          row={adjustFor}
+          year={year}
+          term={term}
+          onClose={() => setAdjustFor(null)}
+          onSaved={async () => {
+            setAdjustFor(null);
+            await load();
+          }}
+        />
+      )}
+
+      {receipt && (
+        <ReceiptModal
+          payment={receipt}
+          balance={receipt.balanceAfter ?? rows.find(r => r.student.id === receipt.studentId)?.balance}
+          onClose={() => setReceipt(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function SummaryCard({ label, value, tone }: { label: string; value: string; tone?: "green" | "red" | "orange" }) {
+  const color = tone === "green" ? "text-green-700" : tone === "red" ? "text-red-700" : tone === "orange" ? "text-orange-600" : "text-indigo-900";
+  return (
+    <div className="bg-white rounded-xl shadow p-4">
+      <p className="text-xs text-gray-500 uppercase tracking-wide">{label}</p>
+      <p className={`text-lg font-bold mt-1 ${color}`}>{value}</p>
+    </div>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const cls =
+    status === "Paid" ? "bg-green-100 text-green-800"
+    : status === "Part paid" ? "bg-orange-100 text-orange-800"
+    : status === "Owing" ? "bg-red-100 text-red-800"
+    : "bg-gray-100 text-gray-600";
+  return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${cls}`}>{status}</span>;
+}
+
+function FragmentRow({
+  row, open, payments, onToggle, onPay, onAdjust, onReceipt, term, year,
+}: {
+  row: any; open: boolean; payments: Payment[]; onToggle: () => void; onPay: () => void;
+  onAdjust: () => void; onReceipt: (p: Payment) => void; term: string; year: string;
+}) {
+  const s = row.student;
+  const reminder = `Dear Parent/Guardian, this is a reminder from ${SCHOOL.name} that ${s.name} (${s.class}) has an outstanding fees balance of ${cedi(row.balance)} for ${term}, ${year}. Thank you. Tel: ${SCHOOL.phones.join(" / ")}`;
+  return (
+    <>
+      <tr className="border-b align-top">
+        <td className="py-2 pr-2">
+          <p className="font-medium">{s.name}</p>
+          <p className="text-xs text-gray-500">{s.admissionNumber || "—"}</p>
+        </td>
+        <td className="py-2 pr-2 whitespace-nowrap">{s.class}</td>
+        <td className="py-2 pr-2 text-right whitespace-nowrap">
+          {cedi(row.due)}
+          {(row.arrears > 0 || row.discount > 0) && (
+            <p className="text-xs text-gray-500">
+              {row.arrears > 0 && `+${cedi(row.arrears)} arrears `}
+              {row.discount > 0 && `−${cedi(row.discount)} discount`}
+            </p>
+          )}
+        </td>
+        <td className="py-2 pr-2 text-right whitespace-nowrap text-green-700">{cedi(row.paid)}</td>
+        <td className={`py-2 pr-2 text-right whitespace-nowrap font-semibold ${row.balance > 0 ? "text-red-700" : "text-gray-700"}`}>
+          {row.balance < 0 ? `${cedi(-row.balance)} credit` : cedi(row.balance)}
+        </td>
+        <td className="py-2 pr-2"><StatusBadge status={row.status} /></td>
+        <td className="py-2 text-right whitespace-nowrap space-x-1">
+          <button onClick={onPay} className="bg-green-600 text-white px-2 py-1 rounded text-xs">Pay</button>
+          <button onClick={onToggle} className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">{open ? "Hide" : "History"}</button>
+          <button onClick={onAdjust} className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">Adjust</button>
+          {row.balance > 0 && s.guardianPhone && (
+            <a href={`sms:${s.guardianPhone}?body=${encodeURIComponent(reminder)}`} className="bg-orange-100 text-orange-800 px-2 py-1 rounded text-xs inline-block">
+              Remind
+            </a>
+          )}
+        </td>
+      </tr>
+      {open && (
+        <tr className="bg-gray-50 border-b">
+          <td colSpan={7} className="p-3">
+            {payments.length === 0 ? (
+              <p className="text-sm text-gray-500">No payments recorded for this term.</p>
+            ) : (
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-gray-500">
+                    <th className="py-1">Date</th><th>Receipt</th><th>Method</th><th className="text-right">Amount</th><th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {payments.map(p => (
+                    <tr key={p.id} className={p.voided ? "line-through text-gray-400" : ""}>
+                      <td className="py-1">{p.date}</td>
+                      <td>{p.receiptNo}</td>
+                      <td>{p.method}{p.reference ? ` (${p.reference})` : ""}</td>
+                      <td className="text-right">{cedi(p.amount)}</td>
+                      <td className="text-right">
+                        {!p.voided && <button onClick={() => onReceipt(p)} className="text-indigo-800 underline">Receipt</button>}
+                        {p.voided && <span className="no-underline">voided</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function FeeStructureEditor({
+  year, term, structures, canEdit, onSaved,
+}: {
+  year: string; term: string; structures: Record<string, FeeStructure>; canEdit: boolean; onSaved: () => Promise<void>;
+}) {
+  const [cls, setCls] = useState(CLASSES[2]);
+  const [items, setItems] = useState<FeeItem[]>([]);
+  const [applyAll, setApplyAll] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    const existing = structures[cls]?.items;
+    setItems(existing && existing.length ? existing.map(i => ({ ...i })) : [{ name: "Tuition", amount: 0 }]);
+    setMessage("");
+  }, [cls, structures]);
+
+  const total = items.reduce((t, i) => t + (Number(i.amount) || 0), 0);
+
+  const save = async () => {
+    const clean = items
+      .map(i => ({ name: i.name.trim(), amount: Math.round((Number(i.amount) || 0) * 100) / 100 }))
+      .filter(i => i.name && i.amount >= 0);
+    if (clean.length === 0) {
+      setMessage("Add at least one fee item.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const targets = applyAll ? CLASSES : [cls];
+      const totalClean = clean.reduce((t, i) => t + i.amount, 0);
+      for (const c of targets) {
+        const id = `${year.replace("/", "-")}_${term.replace(" ", "")}_${c.replace(" ", "")}`;
+        await setDoc(doc(db, "feeStructures", id), {
+          year, term, class: c, items: clean, total: totalClean, updatedAt: new Date().toISOString(),
+        });
+      }
+      await onSaved();
+      setMessage(applyAll ? "Saved for all classes." : `Saved for ${cls}.`);
+    } catch (e) {
+      console.error(e);
+      setMessage("Could not save. Only the admin can change fees.");
+    }
+    setSaving(false);
+  };
+
+  return (
+    <div className="grid md:grid-cols-2 gap-4">
+      <div className="bg-white rounded-xl shadow p-4">
+        <h2 className="font-semibold text-lg mb-1">Fees for {term}, {year}</h2>
+        <p className="text-sm text-gray-500 mb-4">{canEdit ? "Set the fee items for each class." : "Only the admin can change fees."}</p>
+
+        <label className="block text-xs font-medium text-gray-600 mb-1">Class</label>
+        <select value={cls} onChange={e => setCls(e.target.value)} className="border rounded-lg px-3 py-2 mb-4 w-full">
+          {CLASSES.map(c => <option key={c}>{c}</option>)}
+        </select>
+
+        <div className="space-y-2">
+          {items.map((it, idx) => (
+            <div key={idx} className="flex gap-2">
+              <input
+                value={it.name}
+                disabled={!canEdit}
+                onChange={e => setItems(items.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
+                placeholder="Item (e.g. Tuition, PTA, Feeding)"
+                className="border rounded-lg px-3 py-2 flex-1"
+              />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={it.amount}
+                disabled={!canEdit}
+                onChange={e => setItems(items.map((x, i) => (i === idx ? { ...x, amount: parseFloat(e.target.value) || 0 } : x)))}
+                className="border rounded-lg px-3 py-2 w-32 text-right"
+              />
+              {canEdit && (
+                <button onClick={() => setItems(items.filter((_, i) => i !== idx))} className="text-red-600 px-2" aria-label="Remove item">✕</button>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {canEdit && (
+          <button onClick={() => setItems([...items, { name: "", amount: 0 }])} className="text-indigo-800 text-sm mt-3 underline">
+            + Add item
+          </button>
+        )}
+
+        <div className="flex justify-between items-center border-t mt-4 pt-3">
+          <span className="font-semibold">Total</span>
+          <span className="font-bold text-indigo-900">{cedi(total)}</span>
+        </div>
+
+        {canEdit && (
+          <>
+            <label className="flex items-center gap-2 text-sm mt-4">
+              <input type="checkbox" checked={applyAll} onChange={e => setApplyAll(e.target.checked)} />
+              Apply these fees to all classes
+            </label>
+            <button onClick={save} disabled={saving} className="w-full bg-indigo-900 text-white py-2 rounded-lg mt-3 disabled:opacity-50">
+              {saving ? "Saving..." : "Save Fees"}
+            </button>
+          </>
+        )}
+        {message && <p className="text-sm mt-3 text-gray-700">{message}</p>}
+      </div>
+
+      <div className="bg-white rounded-xl shadow p-4">
+        <h2 className="font-semibold text-lg mb-3">All classes</h2>
+        <table className="w-full text-sm">
+          <tbody>
+            {CLASSES.map(c => (
+              <tr key={c} className="border-b">
+                <td className="py-2">
+                  <button onClick={() => setCls(c)} className={`hover:underline ${c === cls ? "font-semibold text-indigo-900" : ""}`}>{c}</button>
+                </td>
+                <td className="py-2 text-right">{structures[c] ? cedi(structures[c].total) : <span className="text-gray-400">Not set</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function PaymentsList({
+  payments, canVoid, onReceipt, onChanged,
+}: {
+  payments: Payment[]; canVoid: boolean; onReceipt: (p: Payment) => void; onChanged: () => Promise<void>;
+}) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [method, setMethod] = useState("All");
+
+  const list = payments.filter(p =>
+    (!from || p.date >= from) && (!to || p.date <= to) && (method === "All" || p.method === method)
+  );
+  const total = list.filter(p => !p.voided).reduce((t, p) => t + p.amount, 0);
+
+  const voidPayment = async (p: Payment) => {
+    const reason = prompt(`Void receipt ${p.receiptNo} (${cedi(p.amount)})? Enter a reason:`);
+    if (!reason) return;
+    try {
+      await updateDoc(doc(db, "payments", p.id), { voided: true, voidReason: reason, voidedAt: new Date().toISOString() });
+      await onChanged();
+    } catch {
+      alert("Could not void this payment. Only the admin can void payments.");
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-xl shadow p-4">
+      <div className="flex flex-wrap gap-2 items-end mb-4">
+        <div>
+          <label className="block text-xs text-gray-600 mb-1">From</label>
+          <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="border rounded-lg px-3 py-2" />
+        </div>
+        <div>
+          <label className="block text-xs text-gray-600 mb-1">To</label>
+          <input type="date" value={to} onChange={e => setTo(e.target.value)} className="border rounded-lg px-3 py-2" />
+        </div>
+        <div>
+          <label className="block text-xs text-gray-600 mb-1">Method</label>
+          <select value={method} onChange={e => setMethod(e.target.value)} className="border rounded-lg px-3 py-2">
+            <option>All</option>
+            {METHODS.map(m => <option key={m}>{m}</option>)}
+          </select>
+        </div>
+        <div className="ml-auto text-right">
+          <p className="text-xs text-gray-500">Total collected (shown)</p>
+          <p className="font-bold text-green-700">{cedi(total)}</p>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-gray-600 border-b">
+              <th className="py-2 pr-2">Date</th>
+              <th className="py-2 pr-2">Receipt</th>
+              <th className="py-2 pr-2">Student</th>
+              <th className="py-2 pr-2">Method</th>
+              <th className="py-2 pr-2 text-right">Amount</th>
+              <th className="py-2 pr-2">Recorded by</th>
+              <th className="py-2"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.length === 0 && <tr><td colSpan={7} className="py-6 text-center text-gray-500">No payments found</td></tr>}
+            {list.map(p => (
+              <tr key={p.id} className={`border-b ${p.voided ? "text-gray-400" : ""}`}>
+                <td className="py-2 pr-2 whitespace-nowrap">{p.date}</td>
+                <td className="py-2 pr-2 whitespace-nowrap">{p.receiptNo}</td>
+                <td className="py-2 pr-2">{p.studentName}<p className="text-xs text-gray-500">{p.class}</p></td>
+                <td className="py-2 pr-2">{p.method}{p.reference ? <p className="text-xs text-gray-500">{p.reference}</p> : null}</td>
+                <td className={`py-2 pr-2 text-right whitespace-nowrap ${p.voided ? "line-through" : ""}`}>{cedi(p.amount)}</td>
+                <td className="py-2 pr-2 text-xs">{p.recordedByName || "—"}</td>
+                <td className="py-2 text-right whitespace-nowrap space-x-1">
+                  {p.voided ? (
+                    <span className="text-xs" title={p.voidReason}>Voided</span>
+                  ) : (
+                    <>
+                      <button onClick={() => onReceipt(p)} className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">Receipt</button>
+                      {canVoid && <button onClick={() => voidPayment(p)} className="bg-red-50 text-red-700 px-2 py-1 rounded text-xs">Void</button>}
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 print:static print:bg-transparent print:p-0">
+      <div className="bg-white text-gray-900 rounded-xl shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto print:shadow-none print:max-h-none">
+        <div className="flex justify-between items-center p-4 border-b print:hidden">
+          <h3 className="font-semibold">{title}</h3>
+          <button onClick={onClose} className="text-gray-500 text-xl leading-none" aria-label="Close">×</button>
+        </div>
+        <div className="p-4">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function PaymentModal({
+  row, year, term, recordedBy, recordedByName, onClose, onSaved,
+}: {
+  row: any; year: string; term: string; recordedBy: string; recordedByName: string;
+  onClose: () => void; onSaved: (p: Payment, balanceAfter: number) => Promise<void>;
+}) {
+  const s = row.student;
+  const [amount, setAmount] = useState(row.balance > 0 ? String(row.balance) : "");
+  const [method, setMethod] = useState("Cash");
+  const [reference, setReference] = useState("");
+  const [paidBy, setPaidBy] = useState(s.guardianName || "");
+  const [date, setDate] = useState(today());
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const value = Math.round(parseFloat(amount) * 100) / 100;
+    if (!Number.isFinite(value) || value <= 0) {
+      setError("Enter an amount greater than zero.");
+      return;
+    }
+    if (method !== "Cash" && !reference.trim()) {
+      setError("Enter the transaction or slip reference for non-cash payments.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const data = {
+        receiptNo: makeReceiptNo(),
+        studentId: s.id,
+        studentName: s.name || "",
+        admissionNumber: s.admissionNumber || "",
+        class: s.class || "",
+        year,
+        term,
+        amount: value,
+        method,
+        reference: reference.trim(),
+        paidBy: paidBy.trim(),
+        note: note.trim(),
+        date,
+        recordedBy,
+        recordedByName,
+        createdAt: new Date().toISOString(),
+        voided: false,
+      };
+      const ref = await addDoc(collection(db, "payments"), data);
+      await onSaved({ id: ref.id, ...data }, row.balance - value);
+    } catch (err) {
+      console.error(err);
+      setError("Could not save the payment. Check your connection and try again.");
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal title="Record Payment" onClose={onClose}>
+      <div className="bg-gray-50 rounded-lg p-3 mb-4 text-sm">
+        <p className="font-semibold">{s.name}</p>
+        <p className="text-gray-600">{s.class} • {s.admissionNumber || "—"}</p>
+        <p className="mt-1">Balance: <span className="font-semibold text-red-700">{cedi(row.balance)}</span></p>
+      </div>
+      {error && <div className="bg-red-50 text-red-700 text-sm p-2 rounded mb-3">{error}</div>}
+      <form onSubmit={submit} className="space-y-3">
+        <Field label="Amount (GH₵)">
+          <input type="number" min="0.01" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} className="w-full border rounded-lg px-3 py-2" />
+        </Field>
+        <Field label="Payment method">
+          <select value={method} onChange={e => setMethod(e.target.value)} className="w-full border rounded-lg px-3 py-2">
+            {METHODS.map(m => <option key={m}>{m}</option>)}
+          </select>
+        </Field>
+        {method !== "Cash" && (
+          <Field label={method === "Mobile Money" ? "MoMo transaction ID" : "Slip / cheque number"}>
+            <input value={reference} onChange={e => setReference(e.target.value)} className="w-full border rounded-lg px-3 py-2" />
+          </Field>
+        )}
+        <Field label="Paid by">
+          <input value={paidBy} onChange={e => setPaidBy(e.target.value)} placeholder="Parent / guardian name" className="w-full border rounded-lg px-3 py-2" />
+        </Field>
+        <Field label="Date">
+          <input type="date" required value={date} max={today()} onChange={e => setDate(e.target.value)} className="w-full border rounded-lg px-3 py-2" />
+        </Field>
+        <Field label="Note (optional)">
+          <input value={note} onChange={e => setNote(e.target.value)} className="w-full border rounded-lg px-3 py-2" />
+        </Field>
+        <button type="submit" disabled={saving} className="w-full bg-green-600 text-white py-2 rounded-lg font-semibold disabled:opacity-50">
+          {saving ? "Saving..." : "Save & Print Receipt"}
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
+function AdjustModal({
+  row, year, term, onClose, onSaved,
+}: {
+  row: any; year: string; term: string; onClose: () => void; onSaved: () => Promise<void>;
+}) {
+  const s = row.student;
+  const [arrears, setArrears] = useState(String(row.arrears || 0));
+  const [discount, setDiscount] = useState(String(row.discount || 0));
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const a = Math.max(0, Math.round((parseFloat(arrears) || 0) * 100) / 100);
+    const d = Math.max(0, Math.round((parseFloat(discount) || 0) * 100) / 100);
+    setSaving(true);
+    try {
+      const id = `${year.replace("/", "-")}_${term.replace(" ", "")}_${s.id}`;
+      await setDoc(doc(db, "studentFees", id), {
+        studentId: s.id, year, term, arrears: a, discount: d, note: note.trim(), updatedAt: new Date().toISOString(),
+      });
+      await onSaved();
+    } catch (err) {
+      console.error(err);
+      setError("Could not save. Check your connection and try again.");
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal title="Arrears & Discount" onClose={onClose}>
+      <p className="text-sm mb-1 font-semibold">{s.name} • {s.class}</p>
+      <p className="text-sm text-gray-600 mb-4">Term fees: {cedi(row.base)}</p>
+      {error && <div className="bg-red-50 text-red-700 text-sm p-2 rounded mb-3">{error}</div>}
+      <form onSubmit={submit} className="space-y-3">
+        <Field label="Arrears from previous terms (GH₵)">
+          <input type="number" min="0" step="0.01" value={arrears} onChange={e => setArrears(e.target.value)} className="w-full border rounded-lg px-3 py-2" />
+        </Field>
+        <Field label="Discount / scholarship (GH₵)">
+          <input type="number" min="0" step="0.01" value={discount} onChange={e => setDiscount(e.target.value)} className="w-full border rounded-lg px-3 py-2" />
+        </Field>
+        <Field label="Reason (optional)">
+          <input value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Sibling discount, staff child" className="w-full border rounded-lg px-3 py-2" />
+        </Field>
+        <button type="submit" disabled={saving} className="w-full bg-indigo-900 text-white py-2 rounded-lg disabled:opacity-50">
+          {saving ? "Saving..." : "Save"}
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
+function ReceiptModal({ payment: p, balance, onClose }: { payment: Payment; balance?: number; onClose: () => void }) {
+  return (
+    <Modal title="Payment Receipt" onClose={onClose}>
+      <div id="receipt" className="receipt-print text-sm">
+        <div className="text-center border-b-2 border-indigo-900 pb-3 mb-3">
+          <img src={SCHOOL.logo} alt="" className="w-16 h-16 mx-auto mb-1" />
+          <p className="font-bold text-indigo-950 uppercase">{SCHOOL.name}</p>
+          <p className="text-xs text-gray-700">{SCHOOL.location}</p>
+          <p className="text-xs text-gray-700">Tel: {SCHOOL.phones.join(" / ")}</p>
+          <p className="text-xs text-gray-700">{SCHOOL.email}</p>
+          <p className="font-semibold mt-2 tracking-wide">OFFICIAL RECEIPT</p>
+        </div>
+        <Line label="Receipt No." value={p.receiptNo} />
+        <Line label="Date" value={p.date} />
+        <Line label="Student" value={p.studentName} />
+        <Line label="Admission No." value={p.admissionNumber || "—"} />
+        <Line label="Class" value={p.class} />
+        <Line label="Period" value={`${p.term}, ${p.year}`} />
+        <Line label="Paid by" value={p.paidBy || "—"} />
+        <Line label="Method" value={`${p.method}${p.reference ? ` (${p.reference})` : ""}`} />
+        {p.note ? <Line label="Note" value={p.note} /> : null}
+        <div className="flex justify-between items-center bg-indigo-50 rounded p-2 my-3">
+          <span className="font-semibold">Amount Paid</span>
+          <span className="font-bold text-lg">{cedi(p.amount)}</span>
+        </div>
+        {typeof balance === "number" && (
+          <Line label="Balance remaining" value={balance < 0 ? `${cedi(-balance)} credit` : cedi(balance)} />
+        )}
+        <Line label="Received by" value={p.recordedByName || "—"} />
+        <div className="flex justify-between mt-8 text-xs">
+          <div className="text-center"><div className="border-b border-gray-800 w-32 mb-1" />Bursar / Accounts</div>
+          <div className="text-center"><div className="border-b border-gray-800 w-32 mb-1" />Parent / Guardian</div>
+        </div>
+        <p className="text-center text-xs italic text-orange-600 mt-4">{SCHOOL.motto}</p>
+      </div>
+      <div className="flex gap-2 mt-4 print:hidden">
+        <button onClick={printReceipt} className="flex-1 bg-indigo-900 text-white py-2 rounded-lg">Print Receipt</button>
+        <button onClick={onClose} className="flex-1 bg-gray-200 text-gray-800 py-2 rounded-lg">Close</button>
+      </div>
+    </Modal>
+  );
+}
+
+function Line({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between gap-4 py-1 border-b border-dashed border-gray-200">
+      <span className="text-gray-600">{label}</span>
+      <span className="font-medium text-right">{value}</span>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
+      {children}
+    </div>
+  );
 }

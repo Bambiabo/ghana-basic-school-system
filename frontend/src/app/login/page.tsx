@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, saveSession, type SessionUser } from "@/lib/api";
+import Link from "next/link";
+import { SCHOOL } from "@/lib/school";
+import { signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { getUserProfile } from "@/lib/useAuthGuard";
+import { auth } from "@/lib/firebase";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -12,53 +15,106 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
-  async function handleLogin(event: React.FormEvent) {
-    event.preventDefault();
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("status") === "pending") {
+      setError("Your account is waiting for approval by the school admin.");
+    }
+  }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
     setLoading(true);
     setError("");
     try {
-      const result = await api<{ token: string; user: SessionUser }>("/api/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password })
-      });
-      saveSession(result.token, result.user);
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const profile = await getUserProfile(cred.user);
+      if (!profile) {
+        await signOut(auth);
+        setError("No staff profile found for this account. Please contact the school admin.");
+        return;
+      }
+      if (profile.status === "revoked") {
+        await signOut(auth);
+        setError("Your access has been revoked. Please contact the school admin.");
+        return;
+      }
+      if (profile.status !== "approved") {
+        await signOut(auth);
+        setError("Your account is waiting for approval by the school admin.");
+        return;
+      }
       router.push("/dashboard");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+    } catch (err: any) {
+      const code = err?.code || "";
+      if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"].includes(code)) {
+        setError("Incorrect email or password.");
+      } else if (code === "auth/too-many-requests") {
+        setError("Too many attempts. Please wait a few minutes and try again.");
+      } else if (code === "auth/network-request-failed") {
+        setError("Network error. Check your internet connection.");
+      } else {
+        setError("Login failed. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
-  }
+  };
 
   return (
-    <main className="auth-page">
-      <div className="auth-card">
-        <div className="brand-lockup">
-          <div className="brand-mark" aria-hidden="true">GB</div>
-          <div>
-            <p className="eyebrow">Ghana Basic School</p>
-            <h1>School Management</h1>
-          </div>
+    <div className="min-h-screen bg-indigo-900 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8">
+        <div className="text-center mb-8">
+          <img src={SCHOOL.logo} alt={`${SCHOOL.name} crest`} className="w-24 h-24 mx-auto mb-3" />
+          <h1 className="text-2xl font-bold text-gray-800">{SCHOOL.name}</h1>
+          <p className="text-gray-500 mt-1">{SCHOOL.location}</p>
+          <p className="text-xs italic text-orange-600 mt-1">{SCHOOL.motto}</p>
         </div>
-        {error && <div className="alert alert-error" role="alert">{error}</div>}
-        <form onSubmit={handleLogin} className="form-stack">
-          <label>
-            Email address
-            <input type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@school.edu.gh" />
-          </label>
-          <label>
-            Password
-            <input type="password" required autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" />
-          </label>
-          <button className="button button-primary" type="submit" disabled={loading}>
-            {loading ? "Signing in..." : "Sign in"}
+
+        {error && (
+          <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg mb-4">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleLogin} className="space-y-5">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full border rounded-lg px-4 py-3"
+              placeholder="your@email.com"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full border rounded-lg px-4 py-3"
+              placeholder="••••••••"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full bg-indigo-800 text-white font-semibold py-3 rounded-lg hover:bg-indigo-900 disabled:opacity-50"
+          >
+            {loading ? "Logging in..." : "Login"}
           </button>
         </form>
-        <div className="auth-links">
-          <Link href="/forgot-password">Forgot password?</Link>
-          <Link href="/register">Create account</Link>
-        </div>
+
+        <p className="text-center text-sm text-gray-600 mt-6">
+          <Link href="/forgot-password" className="text-indigo-800 hover:underline">Forgot Password?</Link>
+        </p>
+        <p className="text-center text-sm text-gray-600 mt-2">
+          Don't have an account? <Link href="/register" className="text-indigo-800 hover:underline">Register</Link>
+        </p>
       </div>
-    </main>
+    </div>
   );
 }

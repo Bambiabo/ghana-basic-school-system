@@ -1,132 +1,116 @@
 "use client";
 
 import { useState } from "react";
+import { createUserWithEmailAndPassword, sendEmailVerification, signOut } from "firebase/auth";
+import { auth, db } from "@/lib/firebase";
+import { doc, setDoc } from "firebase/firestore";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { SCHOOL, ADMIN_EMAILS } from "@/lib/school";
 
 export default function RegisterPage() {
-  const [adminName, setAdminName] = useState("");
-  const [schoolName, setSchoolName] = useState("");
-  const [schoolType, setSchoolType] = useState("Basic");
-  const [region, setRegion] = useState("");
-  const [district, setDistrict] = useState("");
-  const [phone, setPhone] = useState("");
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
-  const [step, setStep] = useState<1 | 2>(1);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState(false);
+  const [registeredAsAdmin, setRegisteredAsAdmin] = useState(false);
 
-  async function sendCode(event: React.FormEvent) {
-    event.preventDefault();
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
     setLoading(true);
     setError("");
+
     try {
-      await api("/api/send-verification", {
-        method: "POST",
-        body: JSON.stringify({ name: adminName, email })
+      const cleanEmail = email.trim();
+      const isAdminEmail = ADMIN_EMAILS.some(a => a.trim().toLowerCase() === cleanEmail.toLowerCase());
+      const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      const user = userCredential.user;
+
+      // Designated admin emails get instant approved admin status.
+      // Other accounts start as pending teachers awaiting admin approval.
+      await setDoc(doc(db, "users", user.uid), {
+        uid: user.uid,
+        name: name.trim(),
+        email: cleanEmail,
+        role: isAdminEmail ? "admin" : "teacher",
+        status: isAdminEmail ? "approved" : "pending",
+        createdAt: new Date().toISOString()
       });
-      setStep(2);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send verification code");
+      await sendEmailVerification(user);
+
+      await signOut(auth);
+      setRegisteredAsAdmin(isAdminEmail);
+      setSuccess(true);
+    } catch (err: any) {
+      if (err.code === "auth/email-already-in-use") {
+        setError("This email is already registered.");
+      } else if (err.code === "auth/weak-password") {
+        setError("Password should be at least 6 characters.");
+      } else {
+        setError("Registration failed. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
-  }
+  };
 
-  async function register(event: React.FormEvent) {
-    event.preventDefault();
-    setLoading(true);
-    setError("");
-    setSuccess("");
-    try {
-      const result = await api<{ status: string }>("/api/register-school", {
-        method: "POST",
-        body: JSON.stringify({ schoolName, schoolType, region, district, phone, adminName, email, password, code })
-      });
-      setSuccess(
-        result.status === "approved"
-          ? "School and administrator account created. You can now sign in."
-          : "School and administrator account created."
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Registration failed");
-    } finally {
-      setLoading(false);
-    }
+  if (success) {
+    return (
+      <div className="min-h-screen bg-indigo-900 flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8 text-center">
+          <div className="text-5xl mb-4">✅</div>
+          <h2 className="text-xl font-bold mb-2">Account Created</h2>
+          <p className="text-gray-600 mb-4">
+            {registeredAsAdmin
+              ? "Your administrator account has been created and approved. You can now log in directly."
+              : "Please check your email to verify your address. The school admin must approve your account before you can log in."}
+          </p>
+          <Link href="/login" className="bg-indigo-800 text-white px-6 py-2 rounded-lg inline-block">
+            Go to Login
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   return (
-    <main className="auth-page">
-      <div className="auth-card">
-        <div className="brand-lockup">
-          <div className="brand-mark" aria-hidden="true">GB</div>
-          <div>
-            <p className="eyebrow">Ghana Basic School</p>
-            <h1>Create account</h1>
-          </div>
+    <div className="min-h-screen bg-indigo-900 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8">
+        <div className="text-center mb-8">
+          <img src={SCHOOL.logo} alt={`${SCHOOL.name} crest`} className="w-24 h-24 mx-auto mb-3" />
+          <h1 className="text-2xl font-bold text-gray-800">Create Account</h1>
+          <p className="text-gray-500 mt-1">{SCHOOL.name}</p>
         </div>
-        {error && <div className="alert alert-error" role="alert">{error}</div>}
-        {success && <div className="alert alert-success" role="status">{success}</div>}
-        {success ? (
-          <Link className="button button-primary" href="/login">Go to sign in</Link>
-        ) : step === 1 ? (
-          <form onSubmit={sendCode} className="form-stack">
-            <label>
-              School name
-              <input required value={schoolName} onChange={(event) => setSchoolName(event.target.value)} placeholder="Vibrant Educational Complex" />
-              </label>
-              <label>
-              School type
-              <select value={schoolType} onChange={(event)=>setSchoolType(event.target.value)}>
-                <option>Nursery / KG</option><option>Basic</option><option>Basic and JHS</option>
-              </select>
-              </label>
-              <label>
-              Region
-              <input required value={region} onChange={(event)=>setRegion(event.target.value)} placeholder="e.g. Greater Accra" />
-              </label>
-              <label>
-              District
-              <input required value={district} onChange={(event)=>setDistrict(event.target.value)} placeholder="District" />
-              </label>
-              <label>
-              Administrator name
-              <input required value={adminName} onChange={(event) => setAdminName(event.target.value)} placeholder="Enter the administrator's full name" />
-            </label>
-            <label>
-              Email address
-              <input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@school.edu.gh" />
-            </label>
-            <label>
-              School phone
-              <input type="tel" value={phone} onChange={(event)=>setPhone(event.target.value)} placeholder="+233..." />
-            </label>
-            <button className="button button-primary" type="submit" disabled={loading}>
-              {loading ? "Sending code..." : "Send verification code"}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={register} className="form-stack">
-            <p className="form-help">Enter the 6-digit code sent to <strong>{email}</strong>.</p>
-            <label>
-              Verification code
-              <input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="000000" />
-            </label>
-            <label>
-              Password
-              <input type="password" minLength={10} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Strong password" />
-            </label>
-            <p className="form-help">Use 10+ characters with uppercase, lowercase, number and symbol.</p>
-            <button className="button button-primary" type="submit" disabled={loading}>
-              {loading ? "Creating account..." : "Create account"}
-            </button>
-          </form>
+
+        {error && (
+          <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg mb-4">
+            {error}
+          </div>
         )}
-        <p className="auth-links"><Link href="/login">Already have an account? Sign in</Link></p>
+
+        <form onSubmit={handleRegister} className="space-y-5">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
+            <input type="text" required value={name} onChange={(e) => setName(e.target.value)} className="w-full border rounded-lg px-4 py-3" placeholder="Your full name" />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="w-full border rounded-lg px-4 py-3" placeholder="your@email.com" />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+            <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} className="w-full border rounded-lg px-4 py-3" placeholder="••••••••" />
+          </div>
+          <button type="submit" disabled={loading} className="w-full bg-indigo-800 text-white font-semibold py-3 rounded-lg hover:bg-indigo-900 disabled:opacity-50">
+            {loading ? "Creating Account..." : "Create Account"}
+          </button>
+        </form>
+
+        <p className="text-center text-sm text-gray-600 mt-6">
+          Already have an account? <Link href="/login" className="text-indigo-800 hover:underline">Login</Link>
+        </p>
       </div>
-    </main>
+    </div>
   );
 }

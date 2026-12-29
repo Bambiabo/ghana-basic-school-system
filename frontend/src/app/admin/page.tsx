@@ -1,30 +1,198 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { api, getSessionUser, getToken } from "@/lib/api";
+import { useAuthGuard } from "@/lib/useAuthGuard";
+import { db } from "@/lib/firebase";
+import { collection, getDocs, updateDoc, setDoc, doc, deleteDoc } from "firebase/firestore";
+import Link from "next/link";
+import { SCHOOL, ADMIN_EMAILS } from "@/lib/school";
 
-type UserRecord={id:number;name:string;email:string;role:"Admin"|"Teacher"|"School Admin"|"Head/Proprietor"|"Accountant"|"Parent";status:string;created_at:string};
+export default function AdminPage() {
+  const [users, setUsers] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [backingUp, setBackingUp] = useState(false);
 
-export default function AdminPage(){
- const [users,setUsers]=useState<UserRecord[]>([]);
- const [message,setMessage]=useState("");
- const [loading,setLoading]=useState(true);
- const router=useRouter();
- async function load(){setLoading(true);try{setUsers(await api<UserRecord[]>("/api/all-users"));}catch(error){setMessage(error instanceof Error?error.message:"Could not load users");}finally{setLoading(false);} }
- useEffect(()=>{
-  if(!getToken())router.replace("/login");
-  const role=getSessionUser()?.role;
-  if(role!=="Admin"&&role!=="School Admin"&&role!=="Head/Proprietor"){router.replace("/dashboard");return;}
-  void (async()=>{try{setUsers(await api<UserRecord[]>("/api/all-users"));}catch(error){setMessage(error instanceof Error?error.message:"Could not load users");}finally{setLoading(false);}})();
- },[router]);
- async function action(path:string,userId:number){try{await api(path,{method:"POST",body:JSON.stringify({userId})});await load();}catch(error){setMessage(error instanceof Error?error.message:"Action failed");}}
- return (
-  <main className="app-shell"><aside className="sidebar"><div className="school-brand"><div className="brand-mark">GB</div><div><strong>Ghana Basic</strong><span>School System</span></div></div><nav><Link className="nav-link" href="/dashboard">Overview</Link><Link className="nav-link" href="/fees">Fees Management</Link><Link className="nav-link active" href="/admin">Administration</Link></nav></aside>
-  <section className="workspace"><header className="workspace-header"><div><p className="eyebrow">System access</p><h1>Administration</h1></div><Link className="button button-quiet" href="/dashboard">← Dashboard</Link></header>
-  {message&&<div className="alert" role="status">{message}</div>}
-  <div className="table-card"><div className="table-scroll"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>{loading?<tr><td colSpan={4} className="empty-cell">Loading users...</td></tr>:users.map((user)=><tr key={user.id}><td><strong>{user.name}</strong><span className="table-meta">{user.email}</span></td><td>{user.role}</td><td><span className={`status status-${user.status}`}>{user.status}</span></td><td><div className="row-actions">{user.status==="pending"&&<button className="text-button" onClick={()=>action("/api/approve-user",user.id)}>Approve</button>}<button className="text-button" onClick={()=>action("/api/revoke-user",user.id)}>Revoke</button><button className="text-button danger" onClick={()=>{if(confirm("Delete this user?"))void action("/api/delete-user",user.id)}}>Delete</button></div></td></tr>)}</tbody></table></div></div>
-  </section></main>
- );
+  const { ready, profile } = useAuthGuard({ requireAdmin: true });
+
+  useEffect(() => {
+    if (!ready) return;
+    (async () => {
+      await loadUsers();
+      setLoading(false);
+    })();
+  }, [ready]);
+
+  const loadUsers = async () => {
+    const snapshot = await getDocs(collection(db, "users"));
+    const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    setUsers(data);
+  };
+
+  // Profiles live at users/{uid}. Older accounts used a random document ID;
+  // move them to users/{uid} whenever the admin changes them.
+  const updateUser = async (id: string, changes: Record<string, string>) => {
+    const u = users.find(x => x.id === id);
+    if (!u) return;
+    if (u.uid && u.id !== u.uid) {
+      const { id: _old, ...data } = u;
+      await setDoc(doc(db, "users", u.uid), { ...data, ...changes });
+      await deleteDoc(doc(db, "users", u.id));
+    } else {
+      await updateDoc(doc(db, "users", id), changes);
+    }
+    await loadUsers();
+  };
+
+  const setStatus = (id: string, status: "approved" | "revoked") => updateUser(id, { status });
+  const setRole = (id: string, role: string) => updateUser(id, { role });
+
+  const approveUser = (id: string) => setStatus(id, "approved");
+  const revokeUser = (id: string) => setStatus(id, "revoked");
+
+  const deleteUser = async (id: string) => {
+    if (!confirm("Are you sure you want to delete this user?")) return;
+    await deleteDoc(doc(db, "users", id));
+    await loadUsers();
+  };
+
+  const downloadBackup = async () => {
+    setBackingUp(true);
+    try {
+      const collections = ["students", "scores", "attendance", "comments", "users"];
+      const backup: any = {};
+
+      for (const col of collections) {
+        const snapshot = await getDocs(collection(db, col));
+        backup[col] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      }
+
+      const dataStr = JSON.stringify(backup, null, 2);
+      const blob = new Blob([dataStr], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ghana-school-backup-${new Date().toISOString().split("T")[0]}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      alert("Backup failed. Please try again.");
+    }
+    setBackingUp(false);
+  };
+
+  if (loading) return <div className="p-8 text-center">Loading...</div>;
+
+  const pending = users.filter(u => u.status !== "approved");
+  const approved = users.filter(u => u.status === "approved");
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <div className="bg-indigo-900 text-white p-4 flex justify-between items-center">
+        <h1 className="text-xl font-bold">Admin Panel</h1>
+        <Link href="/dashboard" className="text-sm">← Back to Dashboard</Link>
+      </div>
+
+      <div className="p-4 max-w-2xl mx-auto">
+        {/* School Administration Info */}
+        <div className="bg-white rounded-xl shadow p-4 mb-6">
+          <div className="flex justify-between items-center mb-2">
+            <h2 className="font-semibold text-lg">School Administration</h2>
+            <span className="text-xs bg-indigo-100 text-indigo-800 px-2.5 py-1 rounded-full font-medium">Headmaster: {SCHOOL.headmaster}</span>
+          </div>
+          <p className="text-sm text-gray-500 mb-3">Accounts with these emails have full administrative permissions:</p>
+          <div className="space-y-2">
+            {ADMIN_EMAILS.map(email => (
+              <div key={email} className="flex items-center justify-between bg-gray-50 px-3 py-2 rounded-lg border text-sm">
+                <span className="font-medium text-gray-700">{email}</span>
+                <span className="text-xs bg-green-100 text-green-800 px-2 py-0.5 rounded font-medium">Admin</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        {/* Backup Button */}
+        <div className="bg-white rounded-xl shadow p-4 mb-6">
+          <h2 className="font-semibold text-lg mb-2">Data Backup</h2>
+          <p className="text-sm text-gray-500 mb-3">Download all students, scores, attendance and comments.</p>
+          <button
+            onClick={downloadBackup}
+            disabled={backingUp}
+            className="bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50"
+          >
+            {backingUp ? "Preparing Backup..." : "Download Backup"}
+          </button>
+        </div>
+
+        {/* Pending Approvals */}
+        <div className="bg-white rounded-xl shadow p-4 mb-6">
+          <h2 className="font-semibold text-lg mb-3">Pending Approvals</h2>
+          {pending.length === 0 ? (
+            <p className="text-gray-500 text-sm">No pending users</p>
+          ) : (
+            pending.map(u => (
+              <div key={u.id} className="flex justify-between items-center border-b py-3">
+                <div>
+                  <p className="font-medium">{u.name || "No Name"}</p>
+                  <p className="text-sm text-gray-500">{u.email} • {u.status || "pending"}</p>
+                </div>
+                <div className="space-x-2">
+                  <button onClick={() => approveUser(u.id)} className="bg-green-600 text-white px-3 py-1 rounded text-sm">
+                    Approve
+                  </button>
+                  <button onClick={() => deleteUser(u.id)} className="bg-red-600 text-white px-3 py-1 rounded text-sm">
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Approved Users */}
+        <div className="bg-white rounded-xl shadow p-4">
+          <h2 className="font-semibold text-lg mb-3">Approved Users</h2>
+          {approved.length === 0 ? (
+            <p className="text-gray-500 text-sm">No approved users</p>
+          ) : (
+            approved.map(u => (
+              <div key={u.id} className="flex justify-between items-center border-b py-3">
+                <div>
+                  <p className="font-medium">{u.name || "No Name"}</p>
+                  <p className="text-sm text-gray-500">{u.email} • approved</p>
+                  {u.uid === profile?.uid ? (
+                    <p className="text-xs text-gray-500 mt-1">Role: {u.role}</p>
+                  ) : ADMIN_EMAILS.some(a => a.toLowerCase() === u.email?.toLowerCase()) ? (
+                    <p className="text-xs text-green-700 font-semibold mt-1">Role: Admin (Designated)</p>
+                  ) : (
+                    <select
+                      value={u.role || "teacher"}
+                      onChange={e => setRole(u.id, e.target.value)}
+                      className="mt-1 border rounded px-2 py-1 text-xs"
+                    >
+                      <option value="teacher">Teacher</option>
+                      <option value="bursar">Bursar (fees)</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                  )}
+                </div>
+                {u.uid === profile?.uid ? (
+                  <span className="text-xs text-gray-500">You</span>
+                ) : ADMIN_EMAILS.some(a => a.toLowerCase() === u.email?.toLowerCase()) ? (
+                  <span className="text-xs bg-green-100 text-green-800 px-2.5 py-1 rounded-full font-medium">Primary Admin</span>
+                ) : (
+                <div className="space-x-2">
+                  <button onClick={() => revokeUser(u.id)} className="bg-yellow-600 text-white px-3 py-1 rounded text-sm">
+                    Revoke
+                  </button>
+                  <button onClick={() => deleteUser(u.id)} className="bg-red-600 text-white px-3 py-1 rounded text-sm">
+                    Delete
+                  </button>
+                </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
