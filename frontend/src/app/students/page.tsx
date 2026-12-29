@@ -1,22 +1,32 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { collection, addDoc, getDocs, deleteDoc, doc, query, where } from "firebase/firestore";
+import { collection, getDocs, deleteDoc, doc } from "firebase/firestore";
 import Link from "next/link";
 import { CLASSES } from "@/lib/school";
+import { registerStudent } from "@/lib/admission";
+
+type Student = {
+  id: string;
+  name?: string;
+  admissionNumber?: string;
+  class?: string;
+  photo?: string;
+};
 
 export default function StudentsPage() {
-  const [students, setStudents] = useState<any[]>([]);
-  const [filteredStudents, setFilteredStudents] = useState<any[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedClass, setSelectedClass] = useState("All");
   const [showForm, setShowForm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
   const [form, setForm] = useState({
     name: "",
-    admissionNumber: "",
     class: CLASSES[0] || "Basic 1",
     gender: "Male",
     dateOfBirth: "",
@@ -26,56 +36,53 @@ export default function StudentsPage() {
 
   const { ready, profile } = useAuthGuard();
 
+  const loadStudents = useCallback(async () => {
+    const snapshot = await getDocs(collection(db, "students"));
+    const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() })) as Student[];
+    setStudents(data);
+  }, []);
+
   useEffect(() => {
     if (!ready) return;
-    (async () => {
-      await loadStudents();
-      setLoading(false);
-    })();
+    getDocs(collection(db, "students"))
+      .then((snapshot) => {
+        setStudents(snapshot.docs.map((studentDoc) => ({ id: studentDoc.id, ...studentDoc.data() })) as Student[]);
+      })
+      .catch((loadError) => setError(loadError instanceof Error ? loadError.message : "Could not load students."))
+      .finally(() => setLoading(false));
   }, [ready]);
 
-  const loadStudents = async () => {
-    const snapshot = await getDocs(collection(db, "students"));
-    const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    setStudents(data);
-    setFilteredStudents(data);
-  };
-
-  useEffect(() => {
-    let result = students;
-
-    if (selectedClass !== "All") {
-      result = result.filter(s => s.class === selectedClass);
-    }
-
-    if (search.trim()) {
-      const term = search.toLowerCase();
-      result = result.filter(s =>
-        s.name?.toLowerCase().includes(term) ||
-        s.admissionNumber?.toLowerCase().includes(term)
-      );
-    }
-
-    setFilteredStudents(result);
+  const filteredStudents = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return students.filter((student) =>
+      (selectedClass === "All" || student.class === selectedClass) &&
+      (!term || student.name?.toLowerCase().includes(term) || student.admissionNumber?.toLowerCase().includes(term))
+    );
   }, [search, selectedClass, students]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await addDoc(collection(db, "students"), {
-      ...form,
-      createdAt: new Date().toISOString()
-    });
-    setForm({
-      name: "",
-      admissionNumber: "",
-      class: CLASSES[0] || "Basic 1",
-      gender: "Male",
-      dateOfBirth: "",
-      guardianName: "",
-      guardianPhone: ""
-    });
-    setShowForm(false);
-    await loadStudents();
+    setSaving(true);
+    setError("");
+    setSuccess("");
+    try {
+      const admissionNumber = await registerStudent(form);
+      setForm({
+        name: "",
+        class: CLASSES[0] || "Basic 1",
+        gender: "Male",
+        dateOfBirth: "",
+        guardianName: "",
+        guardianPhone: ""
+      });
+      setShowForm(false);
+      setSuccess(`Student registered. Admission number: ${admissionNumber}`);
+      await loadStudents();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Could not register student.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const deleteStudent = async (id: string) => {
@@ -94,6 +101,8 @@ export default function StudentsPage() {
       </div>
 
       <div className="p-4 max-w-4xl mx-auto">
+        {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{error}</div>}
+        {success && <div role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-green-900">{success}</div>}
         {/* Search and Filter */}
         <div className="bg-white p-4 rounded-xl shadow mb-4 flex flex-col md:flex-row gap-3">
           <input
@@ -123,7 +132,10 @@ export default function StudentsPage() {
         {showForm && (
           <form onSubmit={handleSubmit} className="bg-white p-4 rounded-xl shadow mb-4 grid grid-cols-1 md:grid-cols-2 gap-3">
             <input type="text" required placeholder="Full Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="border rounded-lg px-3 py-2" />
-            <input type="text" required placeholder="Admission Number" value={form.admissionNumber} onChange={(e) => setForm({ ...form, admissionNumber: e.target.value })} className="border rounded-lg px-3 py-2" />
+            <div className="rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-sm text-indigo-950 md:col-span-2">
+              <span className="font-semibold">Admission number</span>
+              <p className="mt-1">Generated automatically when you save, using the school code, admission year, and next unique sequence.</p>
+            </div>
             <select value={form.class} onChange={(e) => setForm({ ...form, class: e.target.value })} className="border rounded-lg px-3 py-2">
               {CLASSES.map(c => <option key={c}>{c}</option>)}
             </select>
@@ -133,7 +145,9 @@ export default function StudentsPage() {
             <input type="date" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} className="border rounded-lg px-3 py-2" />
             <input type="text" placeholder="Guardian Name" value={form.guardianName} onChange={(e) => setForm({ ...form, guardianName: e.target.value })} className="border rounded-lg px-3 py-2" />
             <input type="tel" placeholder="Guardian Phone" value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} className="border rounded-lg px-3 py-2" />
-            <button type="submit" className="bg-indigo-800 text-white py-2 rounded-lg md:col-span-2">Save Student</button>
+            <button type="submit" disabled={saving} className="bg-indigo-800 text-white py-2 rounded-lg disabled:cursor-not-allowed disabled:opacity-60 md:col-span-2">
+              {saving ? "Generating admission number..." : "Save Student"}
+            </button>
           </form>
         )}
 

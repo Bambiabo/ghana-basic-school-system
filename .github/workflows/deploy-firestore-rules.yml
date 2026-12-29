@@ -1,0 +1,42 @@
+name: Deploy Firestore rules
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_deploy:
+        description: Confirm deployment of Firestore rules to the live school app
+        type: choice
+        options:
+          - "no"
+          - "yes"
+        required: true
+        default: "no"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event.inputs.confirm_production_deploy == 'yes'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools
+
+      - name: Publish Firestore rules only
+        run: firebase deploy --only firestore:rules --project ghana-basic-school-3f56b --non-interactive
