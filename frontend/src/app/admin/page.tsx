@@ -50,9 +50,16 @@ export default function AdminPage() {
   const revokeUser = (id: string) => setStatus(id, "revoked");
 
   const deleteUser = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this user?")) return;
-    await deleteDoc(doc(db, "users", id));
-    await loadUsers();
+    const target = users.find(x => x.id === id);
+    const who = target?.name || target?.email || "this user";
+    if (!confirm("Permanently remove " + who + "? They will lose access to the system.")) return;
+    try {
+      await deleteDoc(doc(db, "users", id));
+      await loadUsers();
+    } catch (error) {
+      const detail = error as { code?: string; message?: string };
+      alert("Could not delete this user: " + (detail.code || detail.message || "unknown error"));
+    }
   };
 
   const downloadBackup = async () => {
