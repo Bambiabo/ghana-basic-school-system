@@ -148,7 +148,7 @@ export default function FeesPage() {
 
   const filteredRows = rows.filter(r => {
     if (classFilter !== "All" && r.student.class !== classFilter) return false;
-    if (statusFilter !== "All" && r.status !== statusFilter) return false;
+    if (statusFilter === "All owing") { if (!(r.balance > 0)) return false; } else if (statusFilter !== "All" && r.status !== statusFilter) return false;
     if (search) {
       const q = search.toLowerCase();
       if (!r.student.name?.toLowerCase().includes(q) && !r.student.admissionNumber?.toLowerCase().includes(q)) return false;
@@ -161,6 +161,20 @@ export default function FeesPage() {
     { due: 0, paid: 0, balance: 0 }
   );
   const owingCount = filteredRows.filter(r => r.balance > 0).length;
+
+    const [printingList, setPrintingList] = useState(false);
+  const [remindRow, setRemindRow] = useState<any | null>(null);
+
+  useEffect(() => {
+    const done = () => setPrintingList(false);
+    window.addEventListener("afterprint", done);
+    return () => window.removeEventListener("afterprint", done);
+  }, []);
+
+  const printList = () => {
+    setPrintingList(true);
+    window.setTimeout(() => window.print(), 150);
+  };
 
   const exportCsv = () => {
     const header = ["Name", "Admission No", "Class", "Term fees", "Arrears", "Discount", "Total due", "Paid", "Balance", "Status", "Guardian phone"];
@@ -243,12 +257,12 @@ export default function FeesPage() {
               </select>
               <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="border rounded-lg px-3 py-2">
                 <option>All</option>
-                <option>Owing</option>
+                <option>All owing</option><option>Owing</option>
                 <option>Part paid</option>
                 <option>Paid</option>
                 <option>No fees set</option>
               </select>
-              <button onClick={exportCsv} className="bg-gray-700 text-white px-3 py-2 rounded-lg text-sm">Export CSV</button>
+              <button onClick={exportCsv} className="bg-gray-700 text-white px-3 py-2 rounded-lg text-sm">Export CSV</button><button onClick={printList} className="bg-indigo-900 text-white px-3 py-2 rounded-lg text-sm">Print list</button>
             </div>
 
             {structures.length === 0 && (
@@ -287,7 +301,7 @@ export default function FeesPage() {
                       payments={payments.filter(p => p.studentId === r.student.id)}
                       onToggle={() => setHistoryFor(historyFor === r.student.id ? null : r.student.id)}
                       onPay={() => setPayFor(r)}
-                      onAdjust={() => setAdjustFor(r)}
+                      onAdjust={() => setAdjustFor(r)} onRemind={() => setRemindRow(r)}
                       onReceipt={p => setReceipt(p)}
                       term={term}
                       year={year}
@@ -313,6 +327,56 @@ export default function FeesPage() {
           <PaymentsList payments={payments} canVoid={admin} onReceipt={p => setReceipt(p)} onChanged={load} />
         )}
       </div>
+
+      {printingList && (
+        <div className="hidden print:block p-4 text-black">
+          <div className="text-center mb-3">
+            <p className="text-lg font-bold uppercase">{SCHOOL.name}</p>
+            <p className="text-sm font-semibold">School Fees - {term}, {year}</p>
+            <p className="text-sm">{classFilter === "All" ? "All classes" : classFilter} - {statusFilter === "All" ? "All students" : statusFilter}</p>
+            <p className="text-xs">Printed on {new Date().toLocaleDateString("en-GB")}</p>
+          </div>
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr>
+                <th className="border border-black px-1 py-1 text-left">No.</th>
+                <th className="border border-black px-1 py-1 text-left">Student</th>
+                <th className="border border-black px-1 py-1 text-left">Adm. No.</th>
+                <th className="border border-black px-1 py-1 text-left">Class</th>
+                <th className="border border-black px-1 py-1 text-right">Due</th>
+                <th className="border border-black px-1 py-1 text-right">Paid</th>
+                <th className="border border-black px-1 py-1 text-right">Balance</th>
+                <th className="border border-black px-1 py-1 text-left">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredRows.map((r, i) => (
+                <tr key={r.student.id}>
+                  <td className="border border-black px-1 py-1">{i + 1}</td>
+                  <td className="border border-black px-1 py-1">{r.student.name}</td>
+                  <td className="border border-black px-1 py-1">{r.student.admissionNumber || "-"}</td>
+                  <td className="border border-black px-1 py-1">{r.student.class}</td>
+                  <td className="border border-black px-1 py-1 text-right">{cedi(r.due)}</td>
+                  <td className="border border-black px-1 py-1 text-right">{cedi(r.paid)}</td>
+                  <td className="border border-black px-1 py-1 text-right">{r.balance < 0 ? cedi(-r.balance) + " credit" : cedi(r.balance)}</td>
+                  <td className="border border-black px-1 py-1">{r.status}</td>
+                </tr>
+              ))}
+              <tr className="font-bold">
+                <td colSpan={4} className="border border-black px-1 py-1 text-right">Total ({filteredRows.length} students)</td>
+                <td className="border border-black px-1 py-1 text-right">{cedi(totals.due)}</td>
+                <td className="border border-black px-1 py-1 text-right">{cedi(totals.paid)}</td>
+                <td className="border border-black px-1 py-1 text-right">{cedi(totals.balance)}</td>
+                <td className="border border-black px-1 py-1"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {remindRow && (
+        <ReminderModal row={remindRow} term={term} year={year} onClose={() => setRemindRow(null)} />
+      )}
 
       {payFor && (
         <PaymentModal
@@ -374,10 +438,10 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 function FragmentRow({
-  row, open, payments, onToggle, onPay, onAdjust, onReceipt, term, year,
+  row, open, payments, onToggle, onPay, onAdjust, onReceipt, onRemind, term, year,
 }: {
   row: any; open: boolean; payments: Payment[]; onToggle: () => void; onPay: () => void;
-  onAdjust: () => void; onReceipt: (p: Payment) => void; term: string; year: string;
+  onAdjust: () => void; onReceipt: (p: Payment) => void; onRemind: () => void; term: string; year: string;
 }) {
   const s = row.student;
   const reminder = `Dear Parent/Guardian, this is a reminder from ${SCHOOL.name} that ${s.name} (${s.class}) has an outstanding fees balance of ${cedi(row.balance)} for ${term}, ${year}. Thank you. Tel: ${SCHOOL.phones.join(" / ")}`;
@@ -407,10 +471,10 @@ function FragmentRow({
           <button onClick={onPay} className="bg-green-600 text-white px-2 py-1 rounded text-xs">Pay</button>
           <button onClick={onToggle} className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">{open ? "Hide" : "History"}</button>
           <button onClick={onAdjust} className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">Adjust</button>
-          {row.balance > 0 && s.guardianPhone && (
-            <a href={`sms:${s.guardianPhone}?body=${encodeURIComponent(reminder)}`} className="bg-orange-100 text-orange-800 px-2 py-1 rounded text-xs inline-block">
+          {row.balance > 0 && (
+            <button onClick={onRemind} className="bg-orange-100 text-orange-800 px-2 py-1 rounded text-xs inline-block">
               Remind
-            </a>
+            </button>
           )}
         </td>
       </tr>
@@ -734,7 +798,7 @@ function PaymentModal({
       await onSaved({ id: ref.id, ...data }, row.balance - value);
     } catch (err) {
       console.error(err);
-      setError("Could not save the payment. Check your connection and try again.");
+      const detail = err as { code?: string; message?: string }; setError("Could not save the payment: " + (detail.code || detail.message || "unknown error"));
       setSaving(false);
     }
   };
@@ -889,5 +953,62 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <label className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
       {children}
     </div>
+  );
+}
+
+
+function ReminderModal({ row, term, year, onClose }: { row: any; term: string; year: string; onClose: () => void }) {
+  const s = row.student;
+  const defaultMessage = `Dear Parent/Guardian, this is a reminder from ${SCHOOL.name} that ${s.name} (${s.class}) has an outstanding fees balance of ${cedi(row.balance)} for ${term}, ${year}. Thank you. Tel: ${SCHOOL.phones.join(" / ")}`;
+  const [message, setMessage] = useState(defaultMessage);
+  const [copied, setCopied] = useState(false);
+  const digits = String(s.guardianPhone || "").replace(/\D/g, "");
+  const intl = digits.startsWith("233") ? digits : digits.startsWith("0") ? "233" + digits.slice(1) : digits;
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <Modal title="Fee Reminder" onClose={onClose}>
+      <p className="text-sm font-semibold">{s.name} - {s.class}</p>
+      <p className="text-sm text-gray-600 mb-3">
+        Guardian phone: {s.guardianPhone || "not recorded"}
+      </p>
+      <textarea
+        value={message}
+        onChange={e => { setMessage(e.target.value); setCopied(false); }}
+        rows={6}
+        className="w-full border rounded-lg px-3 py-2 text-sm"
+      />
+      <div className="flex flex-wrap gap-2 mt-3">
+        <button onClick={copy} className="bg-gray-700 text-white px-3 py-2 rounded-lg text-sm">
+          {copied ? "Copied" : "Copy message"}
+        </button>
+        {digits && (
+          <a
+            href={`https://wa.me/${intl}?text=${encodeURIComponent(message)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="bg-green-600 text-white px-3 py-2 rounded-lg text-sm"
+          >
+            Send on WhatsApp
+          </a>
+        )}
+        {digits && (
+          <a
+            href={`sms:${digits}?body=${encodeURIComponent(message)}`}
+            className="bg-orange-500 text-white px-3 py-2 rounded-lg text-sm"
+          >
+            Send as SMS (phone)
+          </a>
+        )}
+      </div>
+    </Modal>
   );
 }
