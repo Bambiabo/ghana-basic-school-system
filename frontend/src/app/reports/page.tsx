@@ -410,7 +410,7 @@ export default function ReportsPage() {
       const image = new Image();
       image.onerror = () => setMessage("The selected photo could not be opened.");
       image.onload = () => {
-        const maxSize = 400;
+        const maxSize = 700;
         const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
         const canvas = document.createElement("canvas");
         canvas.width = Math.round(image.width * scale);
@@ -420,8 +420,8 @@ export default function ReportsPage() {
           setMessage("Photo processing is unavailable in this browser.");
           return;
         }
-        context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        setPhotoUrl(canvas.toDataURL("image/jpeg", 0.78));
+        context.imageSmoothingEnabled = true; context.imageSmoothingQuality = "high"; context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        setPhotoUrl(canvas.toDataURL("image/jpeg", 0.9));
         setMessage("");
       };
       image.src = String(reader.result);

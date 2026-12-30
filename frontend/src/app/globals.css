@@ -663,3 +663,17 @@ select option {
     break-inside: avoid;
   }
 }
+
+@media screen and (max-width: 640px) {
+  .terminal-report { border: 0; font-size: 14px; }
+  .terminal-report-header { flex-direction: column; align-items: center; text-align: center; gap: 0.5rem; padding: 0.75rem; }
+  .terminal-title { flex-direction: column; align-items: flex-start; gap: 0.5rem; padding: 0.75rem; }
+  .terminal-student-summary { display: grid; grid-template-columns: 96px 1fr; gap: 0.75rem; padding: 0.75rem; }
+  .terminal-photo { width: 96px; height: 120px; overflow: hidden; }
+  .terminal-student-photo { width: 100%; height: 100%; object-fit: cover; }
+  .terminal-student-summary dl { display: grid; gap: 0.5rem; margin: 0; }
+  .terminal-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .terminal-table-scroll table { min-width: 560px; }
+  .terminal-report-details, .terminal-remarks { display: grid; grid-template-columns: 1fr; gap: 0.5rem; padding: 0.75rem; }
+  .terminal-signatures { display: grid; grid-template-columns: 1fr; gap: 1.5rem; padding: 0.75rem; }
+}
