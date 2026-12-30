@@ -57,6 +57,8 @@ type CommentRecord = {
   conduct?: string;
   attitude?: string;
   reopeningDate?: string;
+  daysPresent?: string;
+  daysOpened?: string;
 };
 type AttendanceRecord = {
   academicYear?: string;
@@ -80,7 +82,18 @@ const EMPTY_COMMENTS: CommentRecord = {
   conduct: "",
   attitude: "",
   reopeningDate: "",
+  daysPresent: "",
+  daysOpened: "",
 };
+
+function formatAttendance(present?: string, opened?: string, fallback = "") {
+  const p = Number(present);
+  const o = Number(opened);
+  if (present && opened && o > 0 && p >= 0 && p <= o) {
+    return `${p} out of ${o} days`;
+  }
+  return fallback;
+}
 
 function PrintableReportCard({
   report,
@@ -182,7 +195,7 @@ function PrintableReportCard({
 
       <section className="terminal-report-details" aria-label="Student term details">
         <div className="terminal-detail-field">
-          <span>Attendance for {term}</span>
+          <span>Attendance for {term} (days present out of total days)</span>
           <strong>{report.attendanceSummary}</strong>
         </div>
         <div className="terminal-detail-field">
@@ -341,7 +354,7 @@ export default function ReportsPage() {
       scores: reportScores,
       comments: reportComments,
       photoUrl: student.photo || "",
-      attendanceSummary: reportAttendance,
+      attendanceSummary: formatAttendance(reportComments.daysPresent, reportComments.daysOpened, reportAttendance),
       commentId: matchingComment?.id ?? null,
       commentAcademicYear: typeof matchingComment?.data().academicYear === "string"
         ? matchingComment.data().academicYear
@@ -457,6 +470,8 @@ export default function ReportsPage() {
       conduct: comments.conduct || "",
       attitude: comments.attitude || "",
       reopeningDate: comments.reopeningDate || "",
+      daysPresent: comments.daysPresent || "",
+      daysOpened: comments.daysOpened || "",
       updatedAt: new Date().toISOString(),
     };
     try {
@@ -691,8 +706,13 @@ export default function ReportsPage() {
 
               <section className="terminal-report-details" aria-label="Student term details">
                 <div className="terminal-detail-field">
-                  <span>Attendance for {term}</span>
-                  <strong>{attendanceSummary}</strong>
+                  <span>Attendance for {term} (days present out of total days)</span>
+                  <div className="print:hidden" style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.25rem" }}>
+                    <input type="number" min="0" aria-label="Days present" placeholder="Days present" value={comments.daysPresent || ""} onChange={(event) => updateComment("daysPresent", event.target.value)} style={{ width: "7rem" }} />
+                    <span>out of</span>
+                    <input type="number" min="1" aria-label="Total days in term" placeholder="Total days in term" value={comments.daysOpened || ""} onChange={(event) => updateComment("daysOpened", event.target.value)} style={{ width: "7rem" }} />
+                  </div>
+                  <strong>{formatAttendance(comments.daysPresent, comments.daysOpened, attendanceSummary)}</strong>
                 </div>
                 <label className="terminal-detail-field">
                   <span>Conduct</span>
