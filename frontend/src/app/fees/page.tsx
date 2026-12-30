@@ -12,7 +12,7 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
 import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import { SCHOOL, CLASSES } from "@/lib/school";
 
@@ -383,7 +383,7 @@ export default function FeesPage() {
           row={payFor}
           year={year}
           term={term}
-          recordedBy={profile!.uid}
+          recordedBy={profile?.uid || auth.currentUser?.uid || ""}
           recordedByName={profile?.name || profile?.email || ""}
           onClose={() => setPayFor(null)}
           onSaved={async (p, balanceAfter) => {
