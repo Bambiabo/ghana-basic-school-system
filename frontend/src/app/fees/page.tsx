@@ -329,7 +329,7 @@ export default function FeesPage() {
       </div>
 
       {printingList && (
-        <div className="hidden print:block p-4 text-black">
+        <div className="fees-print-list hidden print:block p-4 text-black">
           <div className="text-center mb-3">
             <p className="text-lg font-bold uppercase">{SCHOOL.name}</p>
             <p className="text-sm font-semibold">School Fees - {term}, {year}</p>

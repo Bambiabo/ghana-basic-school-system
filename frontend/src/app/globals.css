@@ -677,3 +677,24 @@ select option {
   .terminal-report-details, .terminal-remarks { display: grid; grid-template-columns: 1fr; gap: 0.5rem; padding: 0.75rem; }
   .terminal-signatures { display: grid; grid-template-columns: 1fr; gap: 1.5rem; padding: 0.75rem; }
 }
+
+@media print {
+  .fees-print-list,
+  .fees-print-list * {
+    visibility: visible !important;
+  }
+  .fees-print-list {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    background: #fff;
+    color: #000;
+  }
+  .fees-print-list thead {
+    display: table-header-group;
+  }
+  .fees-print-list tr {
+    break-inside: avoid;
+  }
+}
