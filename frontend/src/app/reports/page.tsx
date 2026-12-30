@@ -333,7 +333,7 @@ export default function ReportsPage() {
     if (periodAttendance.length > 0) {
       const present = periodAttendance.filter((record) => record.status === "Present").length;
       const percentage = Math.round((present / periodAttendance.length) * 100);
-      reportAttendance = `${present} of ${periodAttendance.length} days present (${percentage}%)`;
+      reportAttendance = `${present} of ${periodAttendance.length} days`;
     }
 
     return {
