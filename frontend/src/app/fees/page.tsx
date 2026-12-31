@@ -518,7 +518,8 @@ function FeeStructureEditor({
 }: {
   year: string; term: string; structures: Record<string, FeeStructure>; canEdit: boolean; onSaved: () => Promise<void>;
 }) {
-  const [cls, setCls] = useState(CLASSES[2]);
+  const [selected, setSelected] = useState<string[]>([CLASSES[2]]);
+  const cls = selected[0] || CLASSES[0];
   const [items, setItems] = useState<FeeItem[]>([]);
   const [applyAll, setApplyAll] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -542,7 +543,8 @@ function FeeStructureEditor({
     }
     setSaving(true);
     try {
-      const targets = applyAll ? CLASSES : [cls];
+      const targets = applyAll ? CLASSES : selected;
+      if (targets.length === 0) { setMessage("Tick at least one class."); setSaving(false); return; }
       const totalClean = clean.reduce((t, i) => t + i.amount, 0);
       for (const c of targets) {
         const id = `${year.replace("/", "-")}_${term.replace(" ", "")}_${c.replace(" ", "")}`;
@@ -551,7 +553,7 @@ function FeeStructureEditor({
         });
       }
       await onSaved();
-      setMessage(applyAll ? "Saved for all classes." : `Saved for ${cls}.`);
+      setMessage(applyAll ? "Saved for all classes." : `Saved for ${selected.length} class${selected.length === 1 ? "" : "es"}: ${selected.join(", ")}.`);
     } catch (e) {
       console.error(e);
       setMessage("Could not save. Only the admin can change fees.");
@@ -566,9 +568,25 @@ function FeeStructureEditor({
         <p className="text-sm text-gray-500 mb-4">{canEdit ? "Set the fee items for each class." : "Only the admin can change fees."}</p>
 
         <label className="block text-xs font-medium text-gray-600 mb-1">Class</label>
-        <select value={cls} onChange={e => setCls(e.target.value)} className="border rounded-lg px-3 py-2 mb-4 w-full">
-          {CLASSES.map(c => <option key={c}>{c}</option>)}
-        </select>
+        <div className="mb-4 rounded-lg border p-3">
+          <div className="mb-2 flex gap-3 text-xs">
+            <button type="button" onClick={() => setSelected([...CLASSES])} className="text-indigo-800 underline">Select all</button>
+            <button type="button" onClick={() => setSelected([])} className="text-indigo-800 underline">Clear</button>
+            <span className="ml-auto text-gray-500">{selected.length} selected</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {CLASSES.map(c => (
+              <label key={c} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(c)}
+                  onChange={() => setSelected(CLASSES.filter(x => (x === c ? !selected.includes(c) : selected.includes(x))))}
+                />
+                {c}
+              </label>
+            ))}
+          </div>
+        </div>
 
         <div className="space-y-2">
           {items.map((it, idx) => (
@@ -628,7 +646,7 @@ function FeeStructureEditor({
             {CLASSES.map(c => (
               <tr key={c} className="border-b">
                 <td className="py-2">
-                  <button onClick={() => setCls(c)} className={`hover:underline ${c === cls ? "font-semibold text-indigo-900" : ""}`}>{c}</button>
+                  <button onClick={() => setSelected([c])} className={`hover:underline ${selected.includes(c) ? "font-semibold text-indigo-900" : ""}`}>{c}</button>
                 </td>
                 <td className="py-2 text-right">{structures[c] ? cedi(structures[c].total) : <span className="text-gray-400">Not set</span>}</td>
               </tr>
