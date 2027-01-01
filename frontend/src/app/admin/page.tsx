@@ -44,8 +44,16 @@ export default function AdminPage() {
     await loadUsers();
   };
 
-  const setStatus = (id: string, status: "approved" | "revoked") => updateUser(id, { status });
-  const setRole = (id: string, role: string) => updateUser(id, { role });
+  const guarded = async (action: () => Promise<void>, label: string) => {
+    try {
+      await action();
+    } catch (error) {
+      const detail = error as { code?: string; message?: string };
+      alert("Could not " + label + ": " + (detail.code || detail.message || "unknown error"));
+    }
+  };
+  const setStatus = (id: string, status: "approved" | "revoked") => guarded(() => updateUser(id, { status }), "change status");
+  const setRole = (id: string, role: string) => guarded(() => updateUser(id, { role }), "change role");
 
   const approveUser = (id: string) => setStatus(id, "approved");
   const revokeUser = (id: string) => setStatus(id, "revoked");
