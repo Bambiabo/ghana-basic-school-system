@@ -1,18 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { canManageAcademicClass, useAuthGuard } from "@/lib/useAuthGuard";
+import { canManageAcademicClass, isAdmin, isHeadTeacher, useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { addDoc, collection, doc, getDocs, query, updateDoc, where } from "firebase/firestore";
+import { addDoc, collection, doc, getDoc, getDocs, query, updateDoc, where } from "firebase/firestore";
 import Link from "next/link";
 import { SCHOOL, CLASSES } from "@/lib/school";
 import { TerminalReportCard } from "@/components/TerminalReportCard";
 import {
   getLegacyAssessmentMigration,
   normalizeAssessment,
+  getFinalScore,
   type AssessmentValues,
 } from "@/lib/assessment";
 import { ACADEMIC_TERMS, isAcademicYear } from "@/lib/academic";
+import { writeAuditLog } from "@/lib/audit";
 
 const TEACHER_REMARKS = [
   "Excellent performance. Keep it up.",
@@ -59,6 +61,7 @@ type CommentRecord = {
   conduct?: string;
   attitude?: string;
   reopeningDate?: string;
+  promotionStatus?: "promote" | "repeat" | "graduate";
 };
 type AttendanceRecord = {
   academicYear?: string;
@@ -85,6 +88,12 @@ const EMPTY_COMMENTS: CommentRecord = {
   reopeningDate: "",
 };
 
+function getNextClass(className: string): string | null {
+  const index = CLASSES.indexOf(className);
+  if (className === "JHS 3") return null;
+  return index >= 0 && index < CLASSES.length - 1 ? CLASSES[index + 1] : null;
+}
+
 export default function ReportsPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
@@ -107,6 +116,9 @@ export default function ReportsPage() {
   const [bulkTeacherName, setBulkTeacherName] = useState("");
   const [bulkReports, setBulkReports] = useState<ReportCardData[]>([]);
   const [printBulkAfterLoad, setPrintBulkAfterLoad] = useState(false);
+  const [showPromotionPreview, setShowPromotionPreview] = useState(false);
+  const [promotionDecisions, setPromotionDecisions] = useState<Record<string, "promote" | "repeat" | "graduate">>({});
+  const [savingPromotions, setSavingPromotions] = useState(false);
 
   const { ready, profile } = useAuthGuard({ requireAcademics: true });
 
@@ -121,13 +133,35 @@ export default function ReportsPage() {
         where("class", "==", selectedClass),
       )
     );
-    return snapshot.docs
+    const current = snapshot.docs
       .filter((studentDoc) => includeFormerStudents || studentDoc.data().status !== "former")
       .map((studentDoc) => ({
-      id: studentDoc.id,
-      ...(studentDoc.data() as Omit<Student, "id">),
+        id: studentDoc.id,
+        ...(studentDoc.data() as Omit<Student, "id">),
       }));
-  }, [selectedClass, includeFormerStudents, profile]);
+    const historySnapshot = await getDocs(
+      query(
+        collection(db, "classHistory"),
+        where("schoolId", "==", SCHOOL.id),
+        where("academicYear", "==", academicYear),
+        where("fromClass", "==", selectedClass),
+      )
+    );
+    const historical = await Promise.all(historySnapshot.docs.map(async (historyDoc) => {
+      const studentId = String(historyDoc.data().studentId || "");
+      if (!studentId) return null;
+      const studentSnapshot = await getDoc(doc(db, "students", studentId));
+      if (!studentSnapshot.exists()) return null;
+      const student = studentSnapshot.data();
+      if (!includeFormerStudents && student.status === "former") return null;
+      return { id: studentSnapshot.id, ...(student as Omit<Student, "id">), class: selectedClass };
+    }));
+    const byId = new Map(current.map((student) => [student.id, student]));
+    for (const student of historical) {
+      if (student) byId.set(student.id, student);
+    }
+    return [...byId.values()];
+  }, [selectedClass, includeFormerStudents, academicYear, profile]);
 
   useEffect(() => {
     if (!ready || !profile?.assignedClass) return;
@@ -161,7 +195,7 @@ export default function ReportsPage() {
     if (!isAcademicYear(academicYear)) {
       throw new Error("Use a valid academic year in the format YYYY/YYYY.");
     }
-    const [scoreSnapshot, commentSnapshot, attendanceSnapshot] = await Promise.all([
+    const [scoreSnapshot, commentSnapshot, attendanceSnapshot, historySnapshot] = await Promise.all([
         getDocs(query(
           collection(db, "scores"),
           where("schoolId", "==", SCHOOL.id),
@@ -179,6 +213,12 @@ export default function ReportsPage() {
           where("schoolId", "==", SCHOOL.id),
           where("studentId", "==", student.id)
         )),
+        getDocs(query(
+          collection(db, "classHistory"),
+          where("schoolId", "==", SCHOOL.id),
+          where("studentId", "==", student.id),
+          where("academicYear", "==", academicYear)
+        )),
     ]);
 
     const reportScores: ReportScore[] = [];
@@ -195,6 +235,9 @@ export default function ReportsPage() {
         ...assessment,
       });
     }
+    if (reportScores.length === 0) {
+      throw new Error(`No scores recorded for ${student.name} in ${term}, ${academicYear}.`);
+    }
 
     const matchingComment = commentSnapshot.docs.find((commentDoc) => {
       const year = commentDoc.data().academicYear;
@@ -203,6 +246,33 @@ export default function ReportsPage() {
     const reportComments = matchingComment
       ? { ...EMPTY_COMMENTS, ...(matchingComment.data() as CommentRecord) }
       : { ...EMPTY_COMMENTS };
+    const matchingHistory = historySnapshot.docs.find((historyDoc) => historyDoc.data().status);
+    if (matchingHistory) {
+      reportComments.promotionStatus = matchingHistory.data().status as "promote" | "repeat" | "graduate";
+    }
+    if (!reportComments.position) {
+      const classScoreSnapshot = await getDocs(query(
+        collection(db, "scores"),
+        where("schoolId", "==", SCHOOL.id),
+        where("class", "==", student.class),
+        where("term", "==", term)
+      ));
+      const totals = new Map<string, number>();
+      for (const scoreDoc of classScoreSnapshot.docs) {
+        const stored = scoreDoc.data();
+        if (stored.academicYear !== academicYear &&
+            !(includeLegacyRecords && !stored.academicYear)) continue;
+        const assessment = normalizeAssessment(stored);
+        const total = getFinalScore(assessment);
+        if (total === null) continue;
+        totals.set(String(stored.studentId), (totals.get(String(stored.studentId)) || 0) + total);
+      }
+      const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+      const position = ranked.findIndex(([studentId]) => studentId === student.id) + 1;
+      if (position > 0) {
+        reportComments.position = `${position}${position === 1 ? "st" : position === 2 ? "nd" : position === 3 ? "rd" : "th"} out of ${ranked.length}`;
+      }
+    }
 
     const periodAttendance = attendanceSnapshot.docs
       .map((attendanceDoc) => attendanceDoc.data() as AttendanceRecord)
@@ -211,7 +281,7 @@ export default function ReportsPage() {
           (includeLegacyRecords && !record.academicYear)));
     let reportAttendance = "Not recorded for this term";
     if (periodAttendance.length > 0) {
-      const present = periodAttendance.filter((record) => record.status === "Present").length;
+      const present = periodAttendance.filter((record) => record.status === "Present" || record.status === "Late").length;
       const percentage = Math.round((present / periodAttendance.length) * 100);
       reportAttendance = `${present} of ${periodAttendance.length} days present (${percentage}%)`;
     }
@@ -253,6 +323,7 @@ export default function ReportsPage() {
       setAttendanceSummary(report.attendanceSummary);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load this report.");
+      setSelectedStudent(null);
     }
   }
 
@@ -363,6 +434,7 @@ export default function ReportsPage() {
       conduct: comments.conduct || "",
       attitude: comments.attitude || "",
       reopeningDate: comments.reopeningDate || "",
+      ...(comments.promotionStatus ? { promotionStatus: comments.promotionStatus } : {}),
       updatedAt: new Date().toISOString(),
     };
     try {
@@ -383,6 +455,68 @@ export default function ReportsPage() {
 
   function updateComment(field: keyof CommentRecord, value: string) {
     setComments((current) => ({ ...current, [field]: value }));
+  }
+
+  function openPromotionPreview() {
+    const next = Object.fromEntries(students.map((student) => [
+      student.id,
+      getNextClass(student.class) ? "promote" : "graduate",
+    ])) as Record<string, "promote" | "repeat" | "graduate">;
+    setPromotionDecisions(next);
+    setShowPromotionPreview(true);
+  }
+
+  async function savePromotions() {
+    if (!isAdmin(profile) && !isHeadTeacher(profile)) {
+      setMessage("Only an admin or head teacher can save year-end decisions.");
+      return;
+    }
+    setSavingPromotions(true);
+    setMessage("");
+    try {
+      for (const student of students) {
+        const decision = promotionDecisions[student.id] || "promote";
+        const nextClass = decision === "repeat"
+          ? student.class
+          : decision === "graduate"
+            ? null
+            : getNextClass(student.class);
+        const toClass = nextClass || (decision === "repeat" ? student.class : "Graduated");
+        const update: Record<string, unknown> = {
+          status: decision === "graduate" || (!nextClass && decision === "promote") ? "former" : "active",
+        };
+        if (nextClass) update.class = nextClass;
+        await updateDoc(doc(db, "students", student.id), update);
+        await addDoc(collection(db, "classHistory"), {
+          schoolId: SCHOOL.id,
+          studentId: student.id,
+          studentName: student.name,
+          fromClass: student.class,
+          toClass,
+          class: student.class,
+          academicYear,
+          status: decision,
+          recordedAt: new Date().toISOString(),
+          recordedBy: profile?.uid || "",
+          recordedByName: profile?.name || profile?.email || "",
+        });
+        await writeAuditLog({
+          actorUid: profile!.uid,
+          actorName: profile?.name || profile?.email,
+          action: "promotion.saved",
+          entity: "promotion",
+          entityId: `${student.id}-${academicYear}`,
+          changes: { studentId: student.id, studentName: student.name, fromClass: student.class, toClass, status: decision, academicYear },
+        });
+      }
+      setShowPromotionPreview(false);
+      setMessage(`Year-end decisions saved for ${students.length} student(s).`);
+      await loadStudents().then(setStudents);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save year-end decisions.");
+    } finally {
+      setSavingPromotions(false);
+    }
   }
 
   if (!ready || loading) return <div className="p-8 text-center">Loading reports...</div>;
@@ -465,7 +599,63 @@ export default function ReportsPage() {
                   ? "Preparing reports..."
                   : `Print selected reports (${selectedStudentIds.size})`}
               </button>
+              {(isAdmin(profile) || isHeadTeacher(profile)) && (
+                <button
+                  onClick={openPromotionPreview}
+                  className="rounded-lg border border-indigo-900 px-4 py-2 text-sm font-semibold text-indigo-900"
+                >
+                  Preview year-end promotion
+                </button>
+              )}
             </div>
+            {showPromotionPreview && (
+              <section className="mb-4 rounded-xl bg-white p-4 shadow" aria-label="Year-end promotion preview">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-semibold text-gray-900">Year-end promotion preview</h2>
+                    <p className="text-sm text-gray-600">{selectedClass} · {academicYear}</p>
+                  </div>
+                  <button onClick={() => setShowPromotionPreview(false)} className="text-sm font-semibold text-gray-600">Close</button>
+                </div>
+                <div className="space-y-2">
+                  {students.map((student) => (
+                    <div key={student.id} className="grid gap-2 border-t py-3 sm:grid-cols-[1fr_180px] sm:items-center">
+                      <div>
+                        <strong className="block text-sm">{student.name}</strong>
+                        <span className="text-xs text-gray-600">
+                          {student.class} → {
+                            promotionDecisions[student.id] === "repeat"
+                              ? `${student.class} (repeat)`
+                              : promotionDecisions[student.id] === "graduate"
+                                ? "Graduated"
+                                : getNextClass(student.class) || "Graduated"
+                          }
+                        </span>
+                      </div>
+                      <select
+                        value={promotionDecisions[student.id] || "promote"}
+                        onChange={(event) => setPromotionDecisions((current) => ({
+                          ...current,
+                          [student.id]: event.target.value as "promote" | "repeat" | "graduate",
+                        }))}
+                        className="rounded-lg border px-3 py-2 text-sm"
+                      >
+                        {getNextClass(student.class) && <option value="promote">Promote</option>}
+                        <option value="repeat">Repeat</option>
+                        <option value="graduate">Graduate</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  onClick={() => void savePromotions()}
+                  disabled={savingPromotions || students.length === 0}
+                  className="mt-3 w-full rounded-lg bg-indigo-900 px-4 py-2 font-semibold text-white disabled:opacity-50"
+                >
+                  {savingPromotions ? "Saving decisions..." : "Confirm and save decisions"}
+                </button>
+              </section>
+            )}
             <div className="grid gap-3">
               {students.map((student) => (
                 <article key={student.id} className="bg-white p-4 rounded-xl shadow flex flex-wrap justify-between items-center gap-3">

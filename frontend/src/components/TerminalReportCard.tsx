@@ -24,6 +24,7 @@ type ReportComments = {
   attitude?: string;
   position?: string;
   reopeningDate?: string;
+  promotionStatus?: "promote" | "repeat" | "graduate";
 };
 
 export type TerminalReportData = {
@@ -154,6 +155,18 @@ export function TerminalReportCard({
         <div className="terminal-detail-field terminal-reopening">
           <span>Next term reopening date</span>
           <strong>{comments.reopeningDate || "—"}</strong>
+        </div>
+        <div className="terminal-detail-field">
+          <span>Year-end status</span>
+          <strong>
+            {comments.promotionStatus === "graduate"
+              ? "Graduated"
+              : comments.promotionStatus === "repeat"
+                ? "Repeat"
+                : comments.promotionStatus === "promote"
+                  ? "Promoted"
+                  : "Not recorded"}
+          </strong>
         </div>
       </section>
 
