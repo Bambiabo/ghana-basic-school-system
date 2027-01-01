@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
@@ -15,8 +15,8 @@ type Att = {
 };
 
 const stamp = (a: Att) => String(a.updatedAt || a.createdAt || "");
-const yearOf = (a: Att) => String(a.academicYear || a.year || "");
-const termOf = (a: Att) => String(a.term || "");
+const yearOf = (a: Att) => String(a.academicYear || a.year || "Not recorded");
+const termOf = (a: Att) => String(a.term || "Not recorded");
 
 export default function StudentRecord({ studentId }: { studentId: string }) {
   const [attendance, setAttendance] = useState<Att[]>([]);
