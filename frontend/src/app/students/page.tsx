@@ -439,7 +439,7 @@ export default function StudentsPage() {
                     </div>
                   ))}
                 </dl>
-                <StudentRecord key={viewing.id} studentId={viewing.id} showFees={isAdmin(profile) || (profile as unknown as { role?: string } | null)?.role === "bursar"} />
+                <StudentRecord key={viewing.id} studentId={viewing.id} studentClass={viewing.class || ""} showFees={isAdmin(profile) || (profile as unknown as { role?: string } | null)?.role === "bursar"} />
 
                 {exitOpen && (
                   <form onSubmit={saveExit} className="mt-4 space-y-3 rounded-lg border border-orange-200 bg-orange-50 p-3 text-sm">

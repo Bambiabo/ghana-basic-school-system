@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { collection, getDocs, query, where } from "firebase/firestore";
+import { collection, doc, getDocs, query, setDoc, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 
 const NR = "Not recorded";
@@ -22,7 +22,7 @@ type Sc = Rec & {
   score?: number | string;
   total?: number | string;
 };
-type Pay = Rec & { receiptNo?: string; amount?: number | string; method?: string };
+type FeeRow = { year: string; term: string; due: number; paid: number; balance: number; status: string };
 
 const stamp = (a: Rec) => String(a.updatedAt || a.createdAt || "");
 const yearOf = (a: Rec) => String(a.academicYear || a.year || NR);
@@ -34,11 +34,20 @@ const num = (v: unknown) => {
 const totalOf = (s: Sc) =>
   s.classScore !== undefined || s.examScore !== undefined ? num(s.classScore) + num(s.examScore) : num(s.total ?? s.score);
 const money = (n: number) => "GH\u20B5 " + n.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const statusDoc = (studentId: string, year: string, term: string) => (studentId + "__" + year + "__" + term).replace(/[\/\s]+/g, "-");
 
-export default function StudentRecord({ studentId, showFees = false }: { studentId: string; showFees?: boolean }) {
+export default function StudentRecord({
+  studentId,
+  studentClass = "",
+  showFees = false,
+}: {
+  studentId: string;
+  studentClass?: string;
+  showFees?: boolean;
+}) {
   const [attendance, setAttendance] = useState<Rec[]>([]);
   const [scores, setScores] = useState<Sc[]>([]);
-  const [payments, setPayments] = useState<Pay[]>([]);
+  const [fees, setFees] = useState<FeeRow[]>([]);
   const [year, setYear] = useState("All");
   const [term, setTerm] = useState("All");
   const [loading, setLoading] = useState(true);
@@ -47,8 +56,46 @@ export default function StudentRecord({ studentId, showFees = false }: { student
   useEffect(() => {
     let active = true;
     const by = (name: string) => getDocs(query(collection(db, name), where("studentId", "==", studentId)));
-    Promise.all([by("attendance"), by("scores"), showFees ? by("payments") : Promise.resolve(null)])
-      .then(([a, s, p]) => {
+
+    const loadFees = async (): Promise<FeeRow[]> => {
+      try {
+        if (!showFees) {
+          const snap = await by("feeStatus");
+          return snap.docs.map((d) => {
+            const x = d.data() as { year?: string; term?: string; status?: string };
+            return { year: x.year || NR, term: x.term || NR, due: 0, paid: 0, balance: 0, status: x.status || "" };
+          });
+        }
+        const [st, sf, pa] = await Promise.all([getDocs(collection(db, "feeStructures")), by("studentFees"), by("payments")]);
+        type Any = { year?: string; term?: string; class?: string; total?: number; arrears?: number; discount?: number; amount?: number; voided?: boolean };
+        const structs = st.docs.map((d) => d.data() as Any);
+        const adjs = sf.docs.map((d) => d.data() as Any);
+        const pays = pa.docs.map((d) => d.data() as Any).filter((p) => !p.voided);
+        const keys = new Map<string, { year: string; term: string }>();
+        const add = (y?: string, t?: string) => {
+          if (y && t) keys.set(y + "|" + t, { year: y, term: t });
+        };
+        pays.forEach((p) => add(p.year, p.term));
+        adjs.forEach((a) => add(a.year, a.term));
+        structs.filter((s) => s.class === studentClass).forEach((s) => add(s.year, s.term));
+        return Array.from(keys.values()).map((k) => {
+          const kp = pays.filter((p) => p.year === k.year && p.term === k.term);
+          const cls = kp[0]?.class || studentClass;
+          const base = num(structs.find((s) => s.year === k.year && s.term === k.term && s.class === cls)?.total);
+          const adj = adjs.find((a) => a.year === k.year && a.term === k.term);
+          const due = Math.max(0, base + num(adj?.arrears) - num(adj?.discount));
+          const paid = kp.reduce((t, p) => t + num(p.amount), 0);
+          const balance = due - paid;
+          const status = due === 0 && paid === 0 ? "No fees set" : balance <= 0 ? "Paid" : paid > 0 ? "Part paid" : "Owing";
+          return { year: k.year, term: k.term, due, paid, balance, status };
+        });
+      } catch {
+        return [];
+      }
+    };
+
+    Promise.all([by("attendance"), by("scores"), loadFees()])
+      .then(([a, s, f]) => {
         if (!active) return;
         const byDate = new Map<string, Rec>();
         a.docs.forEach((d) => {
@@ -59,14 +106,28 @@ export default function StudentRecord({ studentId, showFees = false }: { student
         });
         const att = Array.from(byDate.values()).sort((m, n) => (n.date || "").localeCompare(m.date || ""));
         const sc = s.docs.map((d) => d.data() as Sc);
-        const pay = p ? p.docs.map((d) => d.data() as Pay).sort((m, n) => stamp(n).localeCompare(stamp(m))) : [];
         setAttendance(att);
         setScores(sc);
-        setPayments(pay);
-        const first = att[0] || sc[0] || pay[0];
+        setFees(f);
+        const first = att[0] || sc[0] || f[0];
         if (first) {
           setYear(yearOf(first));
           setTerm(termOf(first));
+        }
+        if (showFees) {
+          Promise.allSettled(
+            f
+              .filter((r) => r.status !== "No fees set")
+              .map((r) =>
+                setDoc(doc(db, "feeStatus", statusDoc(studentId, r.year, r.term)), {
+                  studentId,
+                  year: r.year,
+                  term: r.term,
+                  status: r.status === "Paid" ? "Paid" : "Owing",
+                  updatedAt: new Date().toISOString(),
+                })
+              )
+          );
         }
       })
       .catch((e) => active && setError(e instanceof Error ? e.message : "Could not load the record."))
@@ -74,22 +135,24 @@ export default function StudentRecord({ studentId, showFees = false }: { student
     return () => {
       active = false;
     };
-  }, [studentId, showFees]);
+  }, [studentId, studentClass, showFees]);
 
-  const all = useMemo(() => [...attendance, ...scores, ...payments] as Rec[], [attendance, scores, payments]);
+  const all = useMemo(() => [...attendance, ...scores, ...fees] as Rec[], [attendance, scores, fees]);
   const years = useMemo(() => Array.from(new Set(all.map(yearOf))).sort().reverse(), [all]);
   const terms = useMemo(() => Array.from(new Set(all.map(termOf))).sort(), [all]);
   const match = (a: Rec) => (year === "All" || yearOf(a) === year) && (term === "All" || termOf(a) === term);
   const att = attendance.filter(match);
   const sc = scores.filter(match).sort((m, n) => (m.subject || "").localeCompare(n.subject || ""));
-  const pay = payments.filter(match);
+  const feeRows = fees
+    .filter((r) => r.status !== "No fees set" && match(r as unknown as Rec))
+    .sort((m, n) => (n.year + n.term).localeCompare(m.year + m.term));
 
   if (loading) return <p className="mt-4 text-sm text-gray-500">Loading record...</p>;
   if (error) return <p className="mt-4 text-sm text-red-700">{error}</p>;
 
   const count = (s: string) => att.filter((a) => (a.status || "").toLowerCase() === s).length;
   const scoreTotal = sc.reduce((sum, r) => sum + totalOf(r), 0);
-  const paidTotal = pay.reduce((sum, r) => sum + num(r.amount), 0);
+  const outstanding = fees.reduce((sum, r) => sum + Math.max(0, r.balance), 0);
 
   return (
     <div className="mt-5 space-y-5 text-sm">
@@ -103,6 +166,33 @@ export default function StudentRecord({ studentId, showFees = false }: { student
           {terms.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
       </div>
+
+      <section>
+        <h3 className="mb-2 font-semibold">Fees</h3>
+        {showFees && (
+          <p className={"mb-2 rounded-lg p-2 font-semibold " + (outstanding > 0 ? "bg-red-50 text-red-800" : "bg-green-50 text-green-800")}>
+            {outstanding > 0 ? "Total owed, all terms: " + money(outstanding) : "Nothing owed in any term"}
+          </p>
+        )}
+        {feeRows.length > 0 ? (
+          <ul className="divide-y rounded-lg border">
+            {feeRows.map((r) => {
+              const paid = r.status === "Paid";
+              return (
+                <li key={r.year + r.term} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                  <span>{r.year} - {r.term}</span>
+                  {showFees && !paid && <span className="text-gray-600">Owes {money(r.balance)}</span>}
+                  <span className={"rounded-full px-2 py-0.5 text-xs font-medium " + (paid ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800")}>
+                    {paid ? "Fully paid" : "Owing"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-gray-500">No fee status for this selection.</p>
+        )}
+      </section>
 
       <section>
         <h3 className="mb-2 font-semibold">Attendance</h3>
@@ -154,28 +244,6 @@ export default function StudentRecord({ studentId, showFees = false }: { student
           <p className="text-gray-500">No scores for this selection.</p>
         )}
       </section>
-
-      {showFees && (
-        <section>
-          <h3 className="mb-2 font-semibold">Fees paid</h3>
-          {pay.length > 0 ? (
-            <>
-              <ul className="divide-y rounded-lg border">
-                {pay.map((p, i) => (
-                  <li key={(p.receiptNo || "") + i} className="flex justify-between gap-2 px-3 py-1.5">
-                    <span>{p.receiptNo || "-"}</span>
-                    <span className="text-gray-500">{termOf(p)} - {p.method || "-"}</span>
-                    <span className="font-medium">{money(num(p.amount))}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2 text-right font-semibold">Total paid: {money(paidTotal)}</p>
-            </>
-          ) : (
-            <p className="text-gray-500">No payments for this selection.</p>
-          )}
-        </section>
-      )}
     </div>
   );
 }
