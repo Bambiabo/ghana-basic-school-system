@@ -34,12 +34,21 @@ export default function AdminPage() {
   const updateUser = async (id: string, changes: Record<string, string>) => {
     const u = users.find(x => x.id === id);
     if (!u) return;
+    const email = u.email?.trim().toLowerCase();
+    const copies = users.filter(x =>
+      x.id !== id &&
+      ((u.uid && (x.uid === u.uid || x.id === u.uid)) || (email && x.email?.trim().toLowerCase() === email))
+    );
     if (u.uid && u.id !== u.uid) {
       const { id: _old, ...data } = u;
       await setDoc(doc(db, "users", u.uid), { ...data, ...changes });
       await deleteDoc(doc(db, "users", u.id));
     } else {
       await updateDoc(doc(db, "users", id), changes);
+    }
+    for (const copy of copies) {
+      if (copy.id === u.uid) continue;
+      await updateDoc(doc(db, "users", copy.id), changes);
     }
     await loadUsers();
   };
