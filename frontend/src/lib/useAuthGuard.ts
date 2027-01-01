@@ -13,6 +13,7 @@ export type UserProfile = {
   email?: string;
   role?: string;
   status?: string;
+  assignedClass?: string;
 };
 
 export function isSystemAdminEmail(email?: string | null): boolean {
@@ -74,8 +75,12 @@ export function isApproved(profile: UserProfile | null) {
   return profile.status === "approved";
 }
 
-function normalizedRole(profile: UserProfile | null) {
-  return profile?.role?.trim().toLowerCase() || "";
+export function normalizedRole(profile: UserProfile | null): "admin" | "head_teacher" | "teacher" | "" {
+  const role = profile?.role?.trim().toLowerCase().replace(/[\s-]+/g, "_") || "";
+  if (role === "admin") return "admin";
+  if (role === "head_teacher" || role === "headmaster" || role === "head") return "head_teacher";
+  if (role === "teacher") return "teacher";
+  return "";
 }
 
 export function isAdmin(profile: UserProfile | null) {
@@ -84,18 +89,41 @@ export function isAdmin(profile: UserProfile | null) {
   return isApproved(profile) && normalizedRole(profile) === "admin";
 }
 
-/** Admins and bursars can manage school fees. */
+export function isHeadTeacher(profile: UserProfile | null) {
+  return isApproved(profile) && normalizedRole(profile) === "head_teacher";
+}
+
 export function canManageFees(profile: UserProfile | null) {
-  const role = normalizedRole(profile);
-  return isApproved(profile) && (role === "admin" || role === "bursar");
+  return isAdmin(profile) || isHeadTeacher(profile);
+}
+
+export function canUseAcademics(profile: UserProfile | null) {
+  return isApproved(profile) && ["admin", "head_teacher", "teacher"].includes(normalizedRole(profile));
+}
+
+export function canManageAcademicClass(profile: UserProfile | null, className: string) {
+  if (isAdmin(profile) || isHeadTeacher(profile)) return true;
+  return normalizedRole(profile) === "teacher"
+    && Boolean(profile?.assignedClass)
+    && profile?.assignedClass === className;
 }
 
 /**
  * Guards a page: only signed-in, admin-approved users may stay.
- * Pass { requireAdmin: true } for admin-only pages, { requireFees: true } for fees pages.
+ * Pass one of the role-specific options for protected pages.
  */
-export function useAuthGuard(options: { requireAdmin?: boolean; requireFees?: boolean } = {}) {
-  const { requireAdmin = false, requireFees = false } = options;
+export function useAuthGuard(options: {
+  requireAdmin?: boolean;
+  requireHeadTeacher?: boolean;
+  requireFees?: boolean;
+  requireAcademics?: boolean;
+} = {}) {
+  const {
+    requireAdmin = false,
+    requireHeadTeacher = false,
+    requireFees = false,
+    requireAcademics = false,
+  } = options;
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -113,7 +141,12 @@ export function useAuthGuard(options: { requireAdmin?: boolean; requireFees?: bo
         router.replace("/login?status=pending");
         return;
       }
-      if ((requireAdmin && !isAdmin(p)) || (requireFees && !canManageFees(p))) {
+      if (
+        (requireAdmin && !isAdmin(p))
+        || (requireHeadTeacher && !isHeadTeacher(p) && !isAdmin(p))
+        || (requireFees && !canManageFees(p))
+        || (requireAcademics && !canUseAcademics(p))
+      ) {
         router.replace("/dashboard");
         return;
       }

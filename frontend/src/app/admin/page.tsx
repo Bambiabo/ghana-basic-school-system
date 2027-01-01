@@ -5,13 +5,14 @@ import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, getDocs, updateDoc, setDoc, doc, deleteDoc } from "firebase/firestore";
 import Link from "next/link";
-import { SCHOOL, ADMIN_EMAILS } from "@/lib/school";
+import { SCHOOL, ADMIN_EMAILS, CLASSES } from "@/lib/school";
 
 type AdminUser = {
   id: string;
   uid?: string;
   status?: string;
   role?: string;
+  assignedClass?: string;
   name?: string;
   email?: string;
 };
@@ -53,7 +54,12 @@ export default function AdminPage() {
   };
 
   const setStatus = (id: string, status: "approved" | "revoked") => updateUser(id, { status });
-  const setRole = (id: string, role: string) => updateUser(id, { role });
+  const setRole = (id: string, role: string, assignedClass?: string) => {
+    const changes: Record<string, string> = { role };
+    if (role === "teacher") changes.assignedClass = assignedClass || "";
+    if (role !== "teacher") changes.assignedClass = "";
+    return updateUser(id, changes);
+  };
 
   const approveUser = (id: string) => setStatus(id, "approved");
   const revokeUser = (id: string) => setStatus(id, "revoked");
@@ -172,15 +178,29 @@ export default function AdminPage() {
                   ) : ADMIN_EMAILS.some(a => a.toLowerCase() === u.email?.toLowerCase()) ? (
                     <p className="text-xs text-green-700 font-semibold mt-1">Role: Admin (Designated)</p>
                   ) : (
-                    <select
-                      value={u.role || "teacher"}
-                      onChange={e => setRole(u.id, e.target.value)}
-                      className="mt-1 border rounded px-2 py-1 text-xs"
-                    >
-                      <option value="teacher">Teacher</option>
-                      <option value="bursar">Bursar (fees)</option>
-                      <option value="admin">Admin</option>
-                    </select>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <select
+                        value={u.role || "teacher"}
+                        onChange={e => setRole(u.id, e.target.value, u.assignedClass)}
+                        className="border rounded px-2 py-1 text-xs"
+                        aria-label={`Role for ${u.name || u.email || "staff member"}`}
+                      >
+                        <option value="teacher">Teacher</option>
+                        <option value="head_teacher">Head teacher</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                      {(u.role || "teacher") === "teacher" && (
+                        <select
+                          value={u.assignedClass || ""}
+                          onChange={e => setRole(u.id, "teacher", e.target.value)}
+                          className="border rounded px-2 py-1 text-xs"
+                          aria-label={`Assigned class for ${u.name || u.email || "teacher"}`}
+                        >
+                          <option value="">Select class</option>
+                          {CLASSES.map(className => <option key={className}>{className}</option>)}
+                        </select>
+                      )}
+                    </div>
                   )}
                 </div>
                 {u.uid === profile?.uid ? (

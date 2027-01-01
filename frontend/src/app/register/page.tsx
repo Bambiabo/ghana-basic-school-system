@@ -35,6 +35,7 @@ export default function RegisterPage() {
         email: cleanEmail,
         role: isAdminEmail ? "admin" : "teacher",
         status: isAdminEmail ? "approved" : "pending",
+        ...(isAdminEmail ? {} : { assignedClass: "" }),
         createdAt: new Date().toISOString()
       });
       await sendEmailVerification(user);

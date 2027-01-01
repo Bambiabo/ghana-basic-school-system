@@ -1,14 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import NextImage from "next/image";
-import { useAuthGuard } from "@/lib/useAuthGuard";
+import { canManageAcademicClass, useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { addDoc, collection, doc, getDocs, query, updateDoc, where } from "firebase/firestore";
 import Link from "next/link";
-import { SCHOOL, CLASSES, getGrade, getRemark } from "@/lib/school";
+import { SCHOOL, CLASSES } from "@/lib/school";
+import { TerminalReportCard } from "@/components/TerminalReportCard";
 import {
-  getFinalScore,
   getLegacyAssessmentMigration,
   normalizeAssessment,
   type AssessmentValues,
@@ -54,6 +53,7 @@ type CommentRecord = {
   teacherName?: string;
   teacherComment?: string;
   headComment?: string;
+  position?: string;
   conduct?: string;
   attitude?: string;
   reopeningDate?: string;
@@ -74,6 +74,7 @@ type ReportCardData = {
 };
 
 const EMPTY_COMMENTS: CommentRecord = {
+  position: "",
   teacherName: "",
   teacherComment: "",
   headComment: "",
@@ -81,150 +82,6 @@ const EMPTY_COMMENTS: CommentRecord = {
   attitude: "",
   reopeningDate: "",
 };
-
-function PrintableReportCard({
-  report,
-  academicYear,
-  term,
-}: {
-  report: ReportCardData;
-  academicYear: string;
-  term: string;
-}) {
-  const { student, scores: reportScores, comments: reportComments } = report;
-  return (
-    <article className="terminal-report bg-white border border-gray-300">
-      <header className="terminal-report-header">
-        <NextImage
-          src={SCHOOL.logo}
-          alt={`${SCHOOL.name} logo`}
-          width={72}
-          height={72}
-          className="terminal-school-logo"
-          unoptimized
-        />
-        <div className="terminal-school-details">
-          <h1>{SCHOOL.name}</h1>
-          <p>{SCHOOL.location} · {SCHOOL.motto}</p>
-          <p>Tel: {SCHOOL.phones.join(" / ")} · {SCHOOL.email}</p>
-        </div>
-      </header>
-
-      <div className="terminal-title">
-        <div>
-          <p className="terminal-kicker">Academic record</p>
-          <h2>Terminal Report</h2>
-        </div>
-        <div className="terminal-period">
-          <strong>{academicYear}</strong>
-          <span>{term}</span>
-        </div>
-      </div>
-
-      <section className="terminal-student-summary" aria-label="Student information">
-        <div className="terminal-photo">
-          {report.photoUrl
-            ? <NextImage
-                src={report.photoUrl}
-                alt={`${student.name} photograph`}
-                width={400}
-                height={400}
-                className="terminal-student-photo"
-                unoptimized
-              />
-            : <span>Student<br />Photograph</span>}
-        </div>
-        <dl>
-          <div><dt>Student name</dt><dd>{student.name}</dd></div>
-          <div><dt>Admission number</dt><dd>{student.admissionNumber || "—"}</dd></div>
-          <div><dt>Class</dt><dd>{student.class}</dd></div>
-          <div><dt>Gender</dt><dd>{student.gender || "—"}</dd></div>
-        </dl>
-      </section>
-
-      <section className="terminal-assessment" aria-label="Subject assessment results">
-        <div className="terminal-section-heading">
-          <h3>Subject Assessment</h3>
-          <p>Class Score 30% + Examination Score 70% = 100%</p>
-        </div>
-        <div className="terminal-table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Subject</th>
-                <th>Class Score (30)</th>
-                <th>Examination Score (70)</th>
-                <th>Total Score (100)</th>
-                <th>Grade</th>
-                <th>Remarks</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reportScores.length === 0 ? (
-                <tr><td colSpan={6} className="terminal-empty">No scores recorded for this term.</td></tr>
-              ) : reportScores.map((score) => {
-                const total = getFinalScore(score);
-                return (
-                  <tr key={score.id}>
-                    <td>{score.subject}</td>
-                    <td>{score.classScore === null ? "—" : score.classScore}</td>
-                    <td>{score.examScore === null ? "—" : score.examScore}</td>
-                    <td className="terminal-total">{total === null ? "Incomplete" : total}</td>
-                    <td>{total === null ? "—" : getGrade(total)}</td>
-                    <td>{total === null ? "Assessment incomplete" : getRemark(total)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="terminal-report-details" aria-label="Student term details">
-        <div className="terminal-detail-field">
-          <span>Attendance for {term}</span>
-          <strong>{report.attendanceSummary}</strong>
-        </div>
-        <div className="terminal-detail-field">
-          <span>Conduct</span>
-          <strong>{reportComments.conduct || "—"}</strong>
-        </div>
-        <div className="terminal-detail-field">
-          <span>Attitude</span>
-          <strong>{reportComments.attitude || "—"}</strong>
-        </div>
-        <div className="terminal-detail-field">
-          <span>Next term reopening date</span>
-          <strong>{reportComments.reopeningDate || "—"}</strong>
-        </div>
-      </section>
-
-      <section className="terminal-remarks">
-        <div className="terminal-detail-field">
-          <span>Class Teacher&apos;s Remarks</span>
-          <strong>{reportComments.teacherComment || "—"}</strong>
-        </div>
-        <div className="terminal-detail-field">
-          <span>Headteacher&apos;s Remarks</span>
-          <strong>{reportComments.headComment || "—"}</strong>
-        </div>
-      </section>
-
-      <footer className="terminal-signatures">
-        <div>
-          <p>{reportComments.teacherName || "Class Teacher"}</p>
-          <span />
-          <small>Class Teacher&apos;s Signature</small>
-        </div>
-        <div>
-          <p>{SCHOOL.headmaster}</p>
-          <span />
-          <small>Headteacher&apos;s Signature</small>
-        </div>
-      </footer>
-    </article>
-  );
-}
 
 export default function ReportsPage() {
   const [students, setStudents] = useState<Student[]>([]);
@@ -248,9 +105,12 @@ export default function ReportsPage() {
   const [bulkReports, setBulkReports] = useState<ReportCardData[]>([]);
   const [printBulkAfterLoad, setPrintBulkAfterLoad] = useState(false);
 
-  const { ready } = useAuthGuard();
+  const { ready, profile } = useAuthGuard({ requireAcademics: true });
 
   const loadStudents = useCallback(async () => {
+    if (!canManageAcademicClass(profile, selectedClass)) {
+      return [];
+    }
     const snapshot = await getDocs(
       query(collection(db, "students"), where("class", "==", selectedClass))
     );
@@ -258,7 +118,12 @@ export default function ReportsPage() {
       id: studentDoc.id,
       ...(studentDoc.data() as Omit<Student, "id">),
     }));
-  }, [selectedClass]);
+  }, [selectedClass, profile]);
+
+  useEffect(() => {
+    if (!ready || !profile?.assignedClass) return;
+    if (profile.role === "teacher") setSelectedClass(profile.assignedClass);
+  }, [ready, profile]);
 
   useEffect(() => {
     if (!ready) return;
@@ -350,6 +215,10 @@ export default function ReportsPage() {
   }
 
   async function viewReport(student: Student) {
+    if (!canManageAcademicClass(profile, student.class)) {
+      setMessage("You can only view reports for your assigned class.");
+      return;
+    }
     setMessage("");
     setSelectedStudent(student);
     setPhotoUrl(student.photo || "");
@@ -380,7 +249,14 @@ export default function ReportsPage() {
     }
     setMessage("");
     try {
-      const reports = await Promise.all(selectedStudents.map(loadReportData));
+      const permittedStudents = selectedStudents.filter((student) =>
+        canManageAcademicClass(profile, student.class)
+      );
+      if (permittedStudents.length !== selectedStudents.length) {
+        setMessage("One or more selected reports are outside your assigned class.");
+        return;
+      }
+      const reports = await Promise.all(permittedStudents.map(loadReportData));
       const reportsWithTeacher = reports.map((report) => ({
         ...report,
         comments: {
@@ -431,6 +307,10 @@ export default function ReportsPage() {
 
   async function savePhoto() {
     if (!selectedStudent || !photoUrl) return;
+    if (!canManageAcademicClass(profile, selectedStudent.class)) {
+      setMessage("You can only update photos for your assigned class.");
+      return;
+    }
     setSavingPhoto(true);
     try {
       await updateDoc(doc(db, "students", selectedStudent.id), { photo: photoUrl });
@@ -445,13 +325,19 @@ export default function ReportsPage() {
 
   async function saveComments() {
     if (!selectedStudent) return;
+    if (!canManageAcademicClass(profile, selectedStudent.class)) {
+      setMessage("You can only update reports for your assigned class.");
+      return;
+    }
     setSavingComments(true);
     const data = {
       studentId: selectedStudent.id,
       studentName: selectedStudent.name,
+      class: selectedStudent.class,
       term,
       ...(commentId && !commentAcademicYear ? {} : { academicYear }),
       teacherName: comments.teacherName || "",
+      position: comments.position || "",
       teacherComment: comments.teacherComment || "",
       headComment: comments.headComment || "",
       conduct: comments.conduct || "",
@@ -497,9 +383,11 @@ export default function ReportsPage() {
                 <select
                   value={selectedClass}
                   onChange={(event) => {
+                    if (!canManageAcademicClass(profile, event.target.value)) return;
                     setSelectedClass(event.target.value);
                     setSelectedStudentIds(new Set());
                   }}
+                  disabled={profile?.role === "teacher"}
                   className="w-full border rounded-lg px-3 py-2 mt-1"
                 >
                   {CLASSES.map((className) => <option key={className}>{className}</option>)}
@@ -594,170 +482,91 @@ export default function ReportsPage() {
             </div>
             {message && <p className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900 print:hidden" role="status">{message}</p>}
 
-            <article className="terminal-report bg-white border border-gray-300 shadow-lg">
-              <header className="terminal-report-header">
-                <NextImage
-                  src={SCHOOL.logo}
-                  alt={`${SCHOOL.name} logo`}
-                  width={72}
-                  height={72}
-                  className="terminal-school-logo"
-                  unoptimized
-                />
-                <div className="terminal-school-details">
-                  <h1>{SCHOOL.name}</h1>
-                  <p>{SCHOOL.location} · {SCHOOL.motto}</p>
-                  <p>Tel: {SCHOOL.phones.join(" / ")} · {SCHOOL.email}</p>
-                </div>
-              </header>
-
-              <div className="terminal-title">
-                <div>
-                  <p className="terminal-kicker">Academic record</p>
-                  <h2>Terminal Report</h2>
-                </div>
-                <div className="terminal-period">
-                  <strong>{academicYear}</strong>
-                  <span>{term}</span>
-                </div>
+            <section className="report-editor print:hidden" aria-label="Report editor">
+              <div className="report-editor-heading">
+                <h2>Edit report details</h2>
+                <p>Changes are included in the report after they are saved.</p>
               </div>
 
-              <section className="terminal-student-summary" aria-label="Student information">
-                <div className="terminal-photo">
-                  {photoUrl
-                    ? <NextImage
-                        src={photoUrl}
-                        alt={`${selectedStudent.name} photograph`}
-                        width={400}
-                        height={400}
-                        className="terminal-student-photo"
-                        unoptimized
-                      />
-                    : <span>Student<br />Photograph</span>}
+              <div className="report-editor-grid">
+                <div className="report-editor-card">
+                  <h3>Student photograph</h3>
+                  <label htmlFor="student-photo">Upload a passport-style photo</label>
+                  <input id="student-photo" type="file" accept="image/*" onChange={handlePhotoUpload} />
+                  <button onClick={() => void savePhoto()} disabled={savingPhoto || !photoUrl} className="rounded-lg bg-indigo-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                    {savingPhoto ? "Saving photo..." : "Save photo"}
+                  </button>
                 </div>
-                <dl>
-                  <div><dt>Student name</dt><dd>{selectedStudent.name}</dd></div>
-                  <div><dt>Admission number</dt><dd>{selectedStudent.admissionNumber || "—"}</dd></div>
-                  <div><dt>Class</dt><dd>{selectedStudent.class}</dd></div>
-                  <div><dt>Gender</dt><dd>{selectedStudent.gender || "—"}</dd></div>
-                </dl>
-              </section>
 
-              <div className="photo-upload print:hidden">
-                <label htmlFor="student-photo">Student photograph</label>
-                <input id="student-photo" type="file" accept="image/*" onChange={handlePhotoUpload} />
-                <button onClick={() => void savePhoto()} disabled={savingPhoto || !photoUrl} className="rounded-lg bg-indigo-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
-                  {savingPhoto ? "Saving..." : "Save photo"}
-                </button>
+                <div className="report-editor-card report-detail-editor">
+                  <h3>Term details</h3>
+                  <label>
+                    Class position
+                    <input value={comments.position || ""} onChange={(event) => updateComment("position", event.target.value)} placeholder="e.g. 3rd out of 32" />
+                  </label>
+                  <label>
+                    Conduct
+                    <input value={comments.conduct || ""} onChange={(event) => updateComment("conduct", event.target.value)} placeholder="Enter conduct" />
+                  </label>
+                  <label>
+                    Attitude
+                    <input value={comments.attitude || ""} onChange={(event) => updateComment("attitude", event.target.value)} placeholder="Enter attitude" />
+                  </label>
+                  <label>
+                    Next term reopening date
+                    <input type="date" value={comments.reopeningDate || ""} onChange={(event) => updateComment("reopeningDate", event.target.value)} />
+                  </label>
+                  <label>
+                    Class teacher&apos;s name
+                    <input value={comments.teacherName || ""} onChange={(event) => updateComment("teacherName", event.target.value)} placeholder="Teacher's full name" />
+                  </label>
+                </div>
+
+                <div className="report-editor-card report-comment-editor">
+                  <h3>Comments</h3>
+                  <label>
+                    Class Teacher&apos;s Remarks
+                    <select value={comments.teacherComment || ""} onChange={(event) => updateComment("teacherComment", event.target.value)}>
+                      <option value="">Select a standard remark (optional)</option>
+                      {TEACHER_REMARKS.map((remark) => <option key={remark}>{remark}</option>)}
+                    </select>
+                    <textarea value={comments.teacherComment || ""} onChange={(event) => updateComment("teacherComment", event.target.value)} placeholder="Add the class teacher's remarks" />
+                  </label>
+                  <label>
+                    Headteacher&apos;s Remarks
+                    <select value={comments.headComment || ""} onChange={(event) => updateComment("headComment", event.target.value)}>
+                      <option value="">Select a standard remark (optional)</option>
+                      {HEAD_REMARKS.map((remark) => <option key={remark}>{remark}</option>)}
+                    </select>
+                    <textarea value={comments.headComment || ""} onChange={(event) => updateComment("headComment", event.target.value)} placeholder="Add the headteacher's remarks" />
+                  </label>
+                </div>
               </div>
-
-              <section className="terminal-assessment" aria-label="Subject assessment results">
-                <div className="terminal-section-heading">
-                  <h3>Subject Assessment</h3>
-                  <p>Class Score 30% + Examination Score 70% = 100%</p>
-                </div>
-                <div className="terminal-table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Subject</th>
-                        <th>Class Score (30)</th>
-                        <th>Examination Score (70)</th>
-                        <th>Total Score (100)</th>
-                        <th>Grade</th>
-                        <th>Remarks</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {scores.length === 0 ? (
-                        <tr><td colSpan={6} className="terminal-empty">No scores recorded for this term.</td></tr>
-                      ) : scores.map((score) => {
-                        const total = getFinalScore(score);
-                        return (
-                          <tr key={score.id}>
-                            <td>{score.subject}</td>
-                            <td>{score.classScore === null ? "—" : score.classScore}</td>
-                            <td>{score.examScore === null ? "—" : score.examScore}</td>
-                            <td className="terminal-total">{total === null ? "Incomplete" : total}</td>
-                            <td>{total === null ? "—" : getGrade(total)}</td>
-                            <td>{total === null ? "Assessment incomplete" : getRemark(total)}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              <section className="terminal-report-details" aria-label="Student term details">
-                <div className="terminal-detail-field">
-                  <span>Attendance for {term}</span>
-                  <strong>{attendanceSummary}</strong>
-                </div>
-                <label className="terminal-detail-field">
-                  <span>Conduct</span>
-                  <input value={comments.conduct || ""} onChange={(event) => updateComment("conduct", event.target.value)} placeholder="Enter conduct" />
-                </label>
-                <label className="terminal-detail-field">
-                  <span>Attitude</span>
-                  <input value={comments.attitude || ""} onChange={(event) => updateComment("attitude", event.target.value)} placeholder="Enter attitude" />
-                </label>
-                <label className="terminal-detail-field">
-                  <span>Next term reopening date</span>
-                  <input type="date" value={comments.reopeningDate || ""} onChange={(event) => updateComment("reopeningDate", event.target.value)} />
-                </label>
-              </section>
-
-              <section className="terminal-remarks">
-                <label>
-                  Class Teacher&apos;s Remarks
-                  <select value={comments.teacherComment || ""} onChange={(event) => updateComment("teacherComment", event.target.value)} className="print:hidden">
-                    <option value="">Select a standard remark (optional)</option>
-                    {TEACHER_REMARKS.map((remark) => <option key={remark}>{remark}</option>)}
-                  </select>
-                  <textarea value={comments.teacherComment || ""} onChange={(event) => updateComment("teacherComment", event.target.value)} placeholder="Add the class teacher's remarks" />
-                </label>
-                <label>
-                  Headteacher&apos;s Remarks
-                  <select value={comments.headComment || ""} onChange={(event) => updateComment("headComment", event.target.value)} className="print:hidden">
-                    <option value="">Select a standard remark (optional)</option>
-                    {HEAD_REMARKS.map((remark) => <option key={remark}>{remark}</option>)}
-                  </select>
-                  <textarea value={comments.headComment || ""} onChange={(event) => updateComment("headComment", event.target.value)} placeholder="Add the headteacher's remarks" />
-                </label>
-              </section>
-
-              <label className="terminal-teacher-name print:hidden">
-                Class teacher&apos;s name
-                <input
-                  value={comments.teacherName || ""}
-                  onChange={(event) => updateComment("teacherName", event.target.value)}
-                  placeholder="Type the class teacher's full name"
-                />
-                <small className="text-gray-600">The printed report leaves space for the teacher&apos;s handwritten signature.</small>
-              </label>
-
-              <footer className="terminal-signatures">
-                <div><p>{comments.teacherName || "Class Teacher"}</p><span /><small>Class Teacher&apos;s Signature</small></div>
-                <div><p>{SCHOOL.headmaster}</p><span /><small>Headteacher&apos;s Signature</small></div>
-              </footer>
-
-              <div className="terminal-actions print:hidden">
+              <div className="report-editor-actions">
                 <button onClick={() => void saveComments()} disabled={savingComments} className="rounded-lg bg-indigo-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
                   {savingComments ? "Saving..." : "Save report details"}
                 </button>
-                <button onClick={() => window.print()} className="rounded-lg bg-indigo-900 px-4 py-2 font-semibold text-white">
-                  Print / Save as PDF
-                </button>
               </div>
-            </article>
+            </section>
+
+            <TerminalReportCard
+              report={{
+                student: selectedStudent,
+                scores,
+                comments,
+                photoUrl,
+                attendanceSummary,
+              }}
+              academicYear={academicYear}
+              term={term}
+            />
           </>
         )}
       </section>
       {bulkReports.length > 0 && (
         <section className="terminal-bulk-print" aria-label="Bulk terminal reports">
           {bulkReports.map((report) => (
-            <PrintableReportCard
+            <TerminalReportCard
               key={report.student.id}
               report={report}
               academicYear={academicYear}

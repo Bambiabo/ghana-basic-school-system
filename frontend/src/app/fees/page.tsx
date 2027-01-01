@@ -15,6 +15,7 @@ import {
 import { db } from "@/lib/firebase";
 import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import { SCHOOL, CLASSES } from "@/lib/school";
+import { writeAuditLog } from "@/lib/audit";
 
 const TERMS = ["Term 1", "Term 2", "Term 3"];
 const METHODS = ["Cash", "Mobile Money", "Bank Deposit", "Cheque"];
@@ -323,12 +324,21 @@ export default function FeesPage() {
             term={term}
             structures={structureByClass}
             canEdit={admin}
+            actorUid={profile?.uid || ""}
+            actorName={profile?.name || profile?.email}
             onSaved={load}
           />
         )}
 
         {tab === "payments" && (
-          <PaymentsList payments={payments} canVoid={admin} onReceipt={p => setReceipt(p)} onChanged={load} />
+          <PaymentsList
+            payments={payments}
+            canVoid={admin}
+            actorUid={profile?.uid || ""}
+            actorName={profile?.name || profile?.email}
+            onReceipt={p => setReceipt(p)}
+            onChanged={load}
+          />
         )}
       </div>
 
@@ -353,6 +363,8 @@ export default function FeesPage() {
           row={adjustFor}
           year={year}
           term={term}
+          actorUid={profile?.uid || ""}
+          actorName={profile?.name || profile?.email}
           onClose={() => setAdjustFor(null)}
           onSaved={async () => {
             setAdjustFor(null);
@@ -468,9 +480,10 @@ function FragmentRow({
 }
 
 function FeeStructureEditor({
-  year, term, structures, canEdit, onSaved,
+  year, term, structures, canEdit, actorUid, actorName, onSaved,
 }: {
-  year: string; term: string; structures: Record<string, FeeStructure>; canEdit: boolean; onSaved: () => Promise<void>;
+  year: string; term: string; structures: Record<string, FeeStructure>; canEdit: boolean;
+  actorUid: string; actorName?: string; onSaved: () => Promise<void>;
 }) {
   const initialClass = CLASSES[2];
   const initialStructure = structures[initialClass]?.items;
@@ -505,6 +518,14 @@ function FeeStructureEditor({
         const id = `${year.replace("/", "-")}_${term.replace(" ", "")}_${c.replace(" ", "")}`;
         await setDoc(doc(db, "feeStructures", id), {
           year, term, class: c, items: clean, total: totalClean, updatedAt: new Date().toISOString(),
+        });
+        await writeAuditLog({
+          actorUid,
+          actorName,
+          action: "fee_structure.saved",
+          entity: "fee_structure",
+          entityId: id,
+          changes: { year, term, class: c, items: clean, total: totalClean },
         });
       }
       await onSaved();
@@ -598,9 +619,10 @@ function FeeStructureEditor({
 }
 
 function PaymentsList({
-  payments, canVoid, onReceipt, onChanged,
+  payments, canVoid, actorUid, actorName, onReceipt, onChanged,
 }: {
-  payments: Payment[]; canVoid: boolean; onReceipt: (p: Payment) => void; onChanged: () => Promise<void>;
+  payments: Payment[]; canVoid: boolean; actorUid: string; actorName?: string;
+  onReceipt: (p: Payment) => void; onChanged: () => Promise<void>;
 }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -616,6 +638,14 @@ function PaymentsList({
     if (!reason) return;
     try {
       await updateDoc(doc(db, "payments", p.id), { voided: true, voidReason: reason, voidedAt: new Date().toISOString() });
+      await writeAuditLog({
+        actorUid,
+        actorName,
+        action: "payment.voided",
+        entity: "payment",
+        entityId: p.id,
+        changes: { receiptNo: p.receiptNo, amount: p.amount, voidReason: reason },
+      });
       await onChanged();
     } catch {
       alert("Could not void this payment. Only the admin can void payments.");
@@ -752,6 +782,14 @@ function PaymentModal({
         voided: false,
       };
       const ref = await addDoc(collection(db, "payments"), data);
+      await writeAuditLog({
+        actorUid: recordedBy,
+        actorName: recordedByName,
+        action: "payment.recorded",
+        entity: "payment",
+        entityId: ref.id,
+        changes: { studentId: s.id, studentName: s.name, amount: value, method, date, term, year },
+      });
       await onSaved({ id: ref.id, ...data }, row.balance - value);
     } catch (err) {
       console.error(err);
@@ -800,9 +838,10 @@ function PaymentModal({
 }
 
 function AdjustModal({
-  row, year, term, onClose, onSaved,
+  row, year, term, actorUid, actorName, onClose, onSaved,
 }: {
-  row: FeeRow; year: string; term: string; onClose: () => void; onSaved: () => Promise<void>;
+  row: FeeRow; year: string; term: string; actorUid: string; actorName?: string;
+  onClose: () => void; onSaved: () => Promise<void>;
 }) {
   const s = row.student;
   const [arrears, setArrears] = useState(String(row.arrears || 0));
@@ -820,6 +859,14 @@ function AdjustModal({
       const id = `${year.replace("/", "-")}_${term.replace(" ", "")}_${s.id}`;
       await setDoc(doc(db, "studentFees", id), {
         studentId: s.id, year, term, arrears: a, discount: d, note: note.trim(), updatedAt: new Date().toISOString(),
+      });
+      await writeAuditLog({
+        actorUid,
+        actorName,
+        action: "student_fee.adjusted",
+        entity: "student_fee",
+        entityId: id,
+        changes: { studentId: s.id, year, term, arrears: a, discount: d, note: note.trim() },
       });
       await onSaved();
     } catch (err) {

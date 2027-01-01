@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useAuthGuard } from "@/lib/useAuthGuard";
+import { canManageAcademicClass, useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { addDoc, collection, doc, getDocs, query, updateDoc, where } from "firebase/firestore";
 import Link from "next/link";
@@ -12,6 +12,7 @@ import {
   normalizeAssessment,
   validateAssessmentPair,
 } from "@/lib/assessment";
+import { writeAuditLog } from "@/lib/audit";
 
 type Student = { id: string; name: string };
 type ScoreRow = {
@@ -37,9 +38,12 @@ export default function ScoresPage() {
   const [message, setMessage] = useState("");
 
   const availableSubjects = getSubjectsForClass(selectedClass);
-  const { ready } = useAuthGuard();
+  const { ready, profile } = useAuthGuard({ requireAcademics: true });
 
   const loadStudents = useCallback(async () => {
+    if (!canManageAcademicClass(profile, selectedClass)) {
+      return { students: [] as Student[], scores: {} as Record<string, ScoreRow> };
+    }
     const studentQuery = query(collection(db, "students"), where("class", "==", selectedClass));
     const studentSnapshot = await getDocs(studentQuery);
     const classStudents = studentSnapshot.docs.map((studentDoc) => ({
@@ -81,7 +85,12 @@ export default function ScoresPage() {
       };
     }
     return { students: classStudents, scores: nextScores };
-  }, [selectedClass, subject, term, academicYear, includeLegacyScores]);
+  }, [selectedClass, subject, term, academicYear, includeLegacyScores, profile]);
+
+  useEffect(() => {
+    if (!ready || !profile?.assignedClass) return;
+    if (profile.role === "teacher") setSelectedClass(profile.assignedClass);
+  }, [ready, profile]);
 
   useEffect(() => {
     if (!ready) return;
@@ -105,6 +114,10 @@ export default function ScoresPage() {
 
   async function saveScores() {
     setMessage("");
+    if (!canManageAcademicClass(profile, selectedClass)) {
+      setMessage("You can only enter scores for your assigned class.");
+      return;
+    }
     const pending: Array<{ student: Student; score: ScoreRow }> = [];
     for (const student of students) {
       const score = scores[student.id] || EMPTY_SCORE;
@@ -138,6 +151,23 @@ export default function ScoresPage() {
         } else {
           await addDoc(collection(db, "scores"), scoreData);
         }
+        await writeAuditLog({
+          actorUid: profile!.uid,
+          actorName: profile?.name || profile?.email,
+          action: "score.saved",
+          entity: "score",
+          entityId: score.id || `${student.id}-${subject}-${term}-${academicYear}`,
+          changes: {
+            studentId: student.id,
+            studentName: student.name,
+            class: selectedClass,
+            subject,
+            term,
+            academicYear,
+            classScore: Number(score.classScore),
+            examScore: Number(score.examScore),
+          },
+        });
       }
       setMessage("Scores saved successfully.");
       const refreshed = await loadStudents();
@@ -166,10 +196,12 @@ export default function ScoresPage() {
             <select
               value={selectedClass}
               onChange={(event) => {
+                if (!canManageAcademicClass(profile, event.target.value)) return;
                 const nextClass = event.target.value;
                 setSelectedClass(nextClass);
                 setSubject(getSubjectsForClass(nextClass)[0] || "");
               }}
+              disabled={profile?.role === "teacher"}
               className="w-full border rounded-lg px-3 py-2 mt-1"
             >
               {CLASSES.map((className) => <option key={className}>{className}</option>)}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
+import { useAuthGuard, isAdmin, isHeadTeacher } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, getDocs, deleteDoc, doc } from "firebase/firestore";
 import Link from "next/link";
@@ -38,19 +38,21 @@ export default function StudentsPage() {
 
   const loadStudents = useCallback(async () => {
     const snapshot = await getDocs(collection(db, "students"));
-    const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() })) as Student[];
+    const data = snapshot.docs
+      .map(d => ({ id: d.id, ...d.data() })) as Student[];
+    if (profile?.role === "teacher") {
+      setStudents(data.filter(student => student.class === profile.assignedClass));
+      return;
+    }
     setStudents(data);
-  }, []);
+  }, [profile]);
 
   useEffect(() => {
     if (!ready) return;
-    getDocs(collection(db, "students"))
-      .then((snapshot) => {
-        setStudents(snapshot.docs.map((studentDoc) => ({ id: studentDoc.id, ...studentDoc.data() })) as Student[]);
-      })
+    void loadStudents()
       .catch((loadError) => setError(loadError instanceof Error ? loadError.message : "Could not load students."))
       .finally(() => setLoading(false));
-  }, [ready]);
+  }, [ready, loadStudents]);
 
   const filteredStudents = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -62,6 +64,10 @@ export default function StudentsPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin(profile) && !isHeadTeacher(profile)) {
+      setError("Only an admin or head teacher can add students.");
+      return;
+    }
     setSaving(true);
     setError("");
     setSuccess("");
@@ -86,6 +92,7 @@ export default function StudentsPage() {
   };
 
   const deleteStudent = async (id: string) => {
+    if (!isAdmin(profile) && !isHeadTeacher(profile)) return;
     if (!confirm("Are you sure you want to delete this student?")) return;
     await deleteDoc(doc(db, "students", id));
     await loadStudents();
@@ -120,12 +127,14 @@ export default function StudentsPage() {
             <option>All</option>
             {CLASSES.map(c => <option key={c}>{c}</option>)}
           </select>
-          <button
-            onClick={() => setShowForm(!showForm)}
-            className="bg-indigo-800 text-white px-4 py-2 rounded-lg"
-          >
-            {showForm ? "Cancel" : "+ Add Student"}
-          </button>
+          {(isAdmin(profile) || isHeadTeacher(profile)) && (
+            <button
+              onClick={() => setShowForm(!showForm)}
+              className="bg-indigo-800 text-white px-4 py-2 rounded-lg"
+            >
+              {showForm ? "Cancel" : "+ Add Student"}
+            </button>
+          )}
         </div>
 
         {/* Add Student Form */}
@@ -169,7 +178,7 @@ export default function StudentsPage() {
                     <p className="text-sm text-gray-500">{s.class} • {s.admissionNumber}</p>
                   </div>
                 </div>
-                {isAdmin(profile) && (<button onClick={() => deleteStudent(s.id)} className="text-red-600 text-sm">Delete</button>)}
+                {(isAdmin(profile) || isHeadTeacher(profile)) && (<button onClick={() => deleteStudent(s.id)} className="text-red-600 text-sm">Delete</button>)}
               </div>
             ))
           )}

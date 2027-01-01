@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useAuthGuard } from "@/lib/useAuthGuard";
+import { canManageAcademicClass, useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, addDoc, getDocs, query, where } from "firebase/firestore";
 import Link from "next/link";
@@ -17,16 +17,24 @@ export default function AttendancePage() {
   const [term, setTerm] = useState("Term 1");
   const [attendance, setAttendance] = useState<{ [key: string]: string }>({});
 
-  const { ready } = useAuthGuard();
+  const { ready, profile } = useAuthGuard({ requireAcademics: true });
 
   const loadStudents = useCallback(async () => {
+    if (!canManageAcademicClass(profile, selectedClass)) {
+      return [];
+    }
     const q = query(collection(db, "students"), where("class", "==", selectedClass));
     const snapshot = await getDocs(q);
     return snapshot.docs.map(d => ({
       id: d.id,
       ...(d.data() as Omit<Student, "id">),
     }));
-  }, [selectedClass]);
+  }, [selectedClass, profile]);
+
+  useEffect(() => {
+    if (!ready || !profile?.assignedClass) return;
+    if (profile.role === "teacher") setSelectedClass(profile.assignedClass);
+  }, [ready, profile]);
 
   useEffect(() => {
     if (!ready) return;
@@ -49,6 +57,10 @@ export default function AttendancePage() {
   };
 
   const saveAttendance = async () => {
+    if (!canManageAcademicClass(profile, selectedClass)) {
+      alert("You can only mark attendance for your assigned class.");
+      return;
+    }
     if (!academicYear.trim()) {
       alert("Enter an academic year before saving attendance.");
       return;
@@ -84,7 +96,10 @@ export default function AttendancePage() {
             Class
             <select
               value={selectedClass}
-              onChange={(e) => setSelectedClass(e.target.value)}
+              onChange={(e) => {
+                if (canManageAcademicClass(profile, e.target.value)) setSelectedClass(e.target.value);
+              }}
+              disabled={profile?.role === "teacher"}
               className="border rounded-lg px-3 py-2 w-full"
             >
               {CLASSES.map(c => <option key={c}>{c}</option>)}
