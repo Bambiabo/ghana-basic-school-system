@@ -12,6 +12,7 @@ import {
   normalizeAssessment,
   type AssessmentValues,
 } from "@/lib/assessment";
+import { ACADEMIC_TERMS, isAcademicYear } from "@/lib/academic";
 
 const TEACHER_REMARKS = [
   "Excellent performance. Keep it up.",
@@ -46,6 +47,7 @@ type Student = {
   class: string;
   gender?: string;
   photo?: string;
+  status?: "active" | "former";
 };
 
 type ReportScore = AssessmentValues & { id: string; subject: string };
@@ -89,6 +91,7 @@ export default function ReportsPage() {
   const [selectedClass, setSelectedClass] = useState(CLASSES[0] || "Basic 1");
   const [academicYear, setAcademicYear] = useState(SCHOOL.academicYear);
   const [includeLegacyRecords, setIncludeLegacyRecords] = useState(false);
+  const [includeFormerStudents, setIncludeFormerStudents] = useState(false);
   const [term, setTerm] = useState("Term 1");
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [scores, setScores] = useState<ReportScore[]>([]);
@@ -118,11 +121,13 @@ export default function ReportsPage() {
         where("class", "==", selectedClass),
       )
     );
-    return snapshot.docs.map((studentDoc) => ({
+    return snapshot.docs
+      .filter((studentDoc) => includeFormerStudents || studentDoc.data().status !== "former")
+      .map((studentDoc) => ({
       id: studentDoc.id,
       ...(studentDoc.data() as Omit<Student, "id">),
-    }));
-  }, [selectedClass, profile]);
+      }));
+  }, [selectedClass, includeFormerStudents, profile]);
 
   useEffect(() => {
     if (!ready || !profile?.assignedClass) return;
@@ -153,6 +158,9 @@ export default function ReportsPage() {
   }, []);
 
   async function loadReportData(student: Student): Promise<ReportCardData> {
+    if (!isAcademicYear(academicYear)) {
+      throw new Error("Use a valid academic year in the format YYYY/YYYY.");
+    }
     const [scoreSnapshot, commentSnapshot, attendanceSnapshot] = await Promise.all([
         getDocs(query(
           collection(db, "scores"),
@@ -332,6 +340,10 @@ export default function ReportsPage() {
 
   async function saveComments() {
     if (!selectedStudent) return;
+    if (!isAcademicYear(academicYear)) {
+      setMessage("Use a valid academic year in the format YYYY/YYYY.");
+      return;
+    }
     if (!canManageAcademicClass(profile, selectedStudent.class)) {
       setMessage("You can only update reports for your assigned class.");
       return;
@@ -408,13 +420,17 @@ export default function ReportsPage() {
               <label className="font-semibold text-sm text-gray-800">
                 Term
                 <select value={term} onChange={(event) => setTerm(event.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1">
-                  <option>Term 1</option><option>Term 2</option><option>Term 3</option>
+                  {ACADEMIC_TERMS.map((academicTerm) => <option key={academicTerm}>{academicTerm}</option>)}
                 </select>
               </label>
             </div>
             <label className="mb-4 flex items-center gap-2 rounded-xl bg-white p-4 text-sm font-medium text-gray-800 shadow">
               <input type="checkbox" checked={includeLegacyRecords} onChange={(event) => setIncludeLegacyRecords(event.target.checked)} />
               Include records with no recorded academic year
+            </label>
+            <label className="mb-4 flex items-center gap-2 rounded-xl bg-white p-4 text-sm font-medium text-gray-800 shadow">
+              <input type="checkbox" checked={includeFormerStudents} onChange={(event) => setIncludeFormerStudents(event.target.checked)} />
+              Include former students
             </label>
             {message && <p className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800" role="alert">{message}</p>}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-4 shadow">

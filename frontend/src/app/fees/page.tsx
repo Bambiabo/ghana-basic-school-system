@@ -16,8 +16,8 @@ import { db } from "@/lib/firebase";
 import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import { SCHOOL, CLASSES } from "@/lib/school";
 import { writeAuditLog } from "@/lib/audit";
+import { ACADEMIC_TERMS, isAcademicYear } from "@/lib/academic";
 
-const TERMS = ["Term 1", "Term 2", "Term 3"];
 const METHODS = ["Cash", "Mobile Money", "Bank Deposit", "Cheque"];
 
 type FeeItem = { name: string; amount: number };
@@ -30,6 +30,7 @@ type StudentRecord = {
   admissionNumber?: string;
   guardianName?: string;
   guardianPhone?: string;
+  status?: "active" | "former";
 };
 type FeeRow = {
   student: StudentRecord;
@@ -100,6 +101,7 @@ export default function FeesPage() {
   const [classFilter, setClassFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
   const [search, setSearch] = useState("");
+  const [includeFormer, setIncludeFormer] = useState(false);
 
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [structures, setStructures] = useState<FeeStructure[]>([]);
@@ -115,6 +117,11 @@ export default function FeesPage() {
 
   const load = useCallback(async () => {
     setError("");
+    if (!isAcademicYear(year)) {
+      setError("Use a valid academic year in the format YYYY/YYYY.");
+      setLoading(false);
+      return;
+    }
     try {
       const [st, fs, sf, pay] = await Promise.all([
         getDocs(query(collection(db, "students"), where("schoolId", "==", SCHOOL.id))),
@@ -122,7 +129,10 @@ export default function FeesPage() {
         getDocs(query(collection(db, "studentFees"), where("schoolId", "==", SCHOOL.id), where("year", "==", year), where("term", "==", term))),
         getDocs(query(collection(db, "payments"), where("schoolId", "==", SCHOOL.id), where("year", "==", year), where("term", "==", term))),
       ]);
-      setStudents(st.docs.map(d => ({ id: d.id, ...d.data() } as StudentRecord)).sort((a, b) => (a.name || "").localeCompare(b.name || "")));
+      setStudents(st.docs
+        .filter(d => includeFormer || d.data().status !== "former")
+        .map(d => ({ id: d.id, ...d.data() } as StudentRecord))
+        .sort((a, b) => (a.name || "").localeCompare(b.name || "")));
       setStructures(fs.docs.map(d => ({ id: d.id, ...d.data() } as FeeStructure)));
       setStudentFees(sf.docs.map(d => ({ id: d.id, ...d.data() } as StudentFee)));
       setPayments(
@@ -135,7 +145,7 @@ export default function FeesPage() {
       setError("Could not load fees data. Check your connection and that your account has fees access.");
     }
     setLoading(false);
-  }, [year, term]);
+  }, [year, term, includeFormer]);
 
   useEffect(() => {
     if (!ready) return;
@@ -221,9 +231,13 @@ export default function FeesPage() {
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">Term</label>
             <select value={term} onChange={e => { setLoading(true); setTerm(e.target.value); }} className="border rounded-lg px-3 py-2">
-              {TERMS.map(t => <option key={t}>{t}</option>)}
+              {ACADEMIC_TERMS.map(t => <option key={t}>{t}</option>)}
             </select>
           </div>
+          <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm text-gray-700">
+            <input type="checkbox" checked={includeFormer} onChange={(event) => setIncludeFormer(event.target.checked)} />
+            Include former
+          </label>
           <div className="flex flex-wrap gap-2 md:ml-auto">
             {(["overview", "structure", "payments"] as const).map(t => (
               <button

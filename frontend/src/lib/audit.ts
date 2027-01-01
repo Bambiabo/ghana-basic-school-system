@@ -7,6 +7,8 @@ export type AuditEntity =
   | "student_fee"
   | "payment"
   | "score"
+  | "attendance"
+  | "student"
   | "promotion"
   | "classHistory";
 

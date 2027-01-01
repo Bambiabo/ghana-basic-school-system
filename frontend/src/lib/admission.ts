@@ -94,6 +94,7 @@ export async function registerStudent(student: NewStudent) {
     transaction.set(studentRef, {
       ...student,
       schoolId: SCHOOL.id,
+      status: "active",
       admissionNumber,
       admissionYear: admissionYearLabel,
       admissionSequence: sequence,

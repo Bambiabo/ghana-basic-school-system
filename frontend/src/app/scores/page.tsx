@@ -13,6 +13,7 @@ import {
   validateAssessmentPair,
 } from "@/lib/assessment";
 import { writeAuditLog } from "@/lib/audit";
+import { ACADEMIC_TERMS, isAcademicYear } from "@/lib/academic";
 
 type Student = { id: string; name: string };
 type ScoreRow = {
@@ -50,10 +51,12 @@ export default function ScoresPage() {
       where("class", "==", selectedClass),
     );
     const studentSnapshot = await getDocs(studentQuery);
-    const classStudents = studentSnapshot.docs.map((studentDoc) => ({
+    const classStudents = studentSnapshot.docs
+      .filter((studentDoc) => studentDoc.data().status !== "former")
+      .map((studentDoc) => ({
       id: studentDoc.id,
       ...(studentDoc.data() as Omit<Student, "id">),
-    }));
+      }));
     const nextScores: Record<string, ScoreRow> = {};
     for (const student of classStudents) {
       const scoreQuery = query(
@@ -119,6 +122,10 @@ export default function ScoresPage() {
 
   async function saveScores() {
     setMessage("");
+    if (!isAcademicYear(academicYear)) {
+      setMessage("Use a valid academic year in the format YYYY/YYYY.");
+      return;
+    }
     if (!canManageAcademicClass(profile, selectedClass)) {
       setMessage("You can only enter scores for your assigned class.");
       return;
@@ -222,7 +229,7 @@ export default function ScoresPage() {
           <label className="text-sm font-semibold text-gray-800">
             Term
             <select value={term} onChange={(event) => setTerm(event.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1">
-              <option>Term 1</option><option>Term 2</option><option>Term 3</option>
+              {ACADEMIC_TERMS.map((academicTerm) => <option key={academicTerm}>{academicTerm}</option>)}
             </select>
           </label>
           <label className="text-sm font-semibold text-gray-800">

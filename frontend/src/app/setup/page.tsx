@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getToken } from "@/lib/api";
+import { isAcademicYear } from "@/lib/academic";
 
 export default function SetupPage() {
   const router=useRouter();
@@ -18,6 +19,10 @@ export default function SetupPage() {
 
   async function save(){
     setMessage("");
+    if (!isAcademicYear(form.academicYear)) {
+      setMessage("Use a valid academic year in the format YYYY/YYYY.");
+      return;
+    }
     try{
       await api("/api/school/setup",{method:"POST",body:JSON.stringify({...form,progress})});
       setMessage("School setup saved.");

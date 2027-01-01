@@ -8,12 +8,15 @@
     "start": "next start",
     "lint": "eslint",
     "test": "npm run typecheck",
+    "test:data-integrity": "node --test src/lib/*.test.mjs",
+    "attendance:cleanup": "node scripts/cleanup-attendance-duplicates.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "bases": "^0.2.1",
     "fire": "^0.55.1",
     "firebase": "^13.2.0",
+    "firebase-admin": "^14.7.0",
     "next": "16.4.3",
     "react": "19.3.0",
     "react-dom": "19.3.0"

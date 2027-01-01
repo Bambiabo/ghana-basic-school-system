@@ -60,6 +60,14 @@ service cloud.firestore {
         && data.examScore <= 70
         && data.classScore + data.examScore <= 100;
     }
+    function validAcademicYear(data) {
+      return data.academicYear is string
+        && data.academicYear.matches('^[0-9]{4}/[0-9]{4}$');
+    }
+    function validTerm(data) {
+      return data.term is string
+        && data.term in ['Term 1', 'Term 2', 'Term 3'];
+    }
     function validLegacyScoreMigration() {
       return !resource.data.keys().hasAny(['classScore', 'examScore'])
         && resource.data.keys().hasAll(['cat1', 'cat2', 'project', 'exam'])
@@ -109,6 +117,8 @@ service cloud.firestore {
         && canReadClass(resource.data.class);
       allow create: if sameSchool(request.resource.data)
         && canManageSchoolRecords()
+        && (!('status' in request.resource.data)
+          || request.resource.data.status in ['active', 'former'])
         && request.resource.data.keys().hasAll(['admissionNumber', 'admissionYear', 'admissionSequence', 'admissionNumberKey'])
         && request.resource.data.admissionNumber is string
         && request.resource.data.admissionYear is string
@@ -167,12 +177,16 @@ service cloud.firestore {
       allow create: if sameSchool(request.resource.data)
         && approved()
         && validAssessment(request.resource.data)
+        && validAcademicYear(request.resource.data)
+        && validTerm(request.resource.data)
         && canReadClass(request.resource.data.class);
       allow update: if sameSchool(resource.data)
         && sameSchool(request.resource.data)
         && canReadClass(resource.data.class)
         && canReadClass(request.resource.data.class)
         && (!isTeacher() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['class','schoolId','studentId']))
+        && validAcademicYear(request.resource.data)
+        && validTerm(request.resource.data)
         && (validAssessment(request.resource.data) || validLegacyScoreMigration());
       allow delete: if isAdmin() || (isHeadTeacher() && sameSchool(resource.data));
     }
@@ -180,6 +194,11 @@ service cloud.firestore {
       allow read: if sameSchool(resource.data) && canReadClass(resource.data.class);
       allow create: if sameSchool(request.resource.data)
         && approved()
+        && validAcademicYear(request.resource.data)
+        && validTerm(request.resource.data)
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.status in ['Present', 'Absent', 'Late', 'Excused']
         && canReadClass(request.resource.data.class);
       allow update: if sameSchool(resource.data)
         && sameSchool(request.resource.data)
@@ -195,12 +214,16 @@ service cloud.firestore {
             && assignedClass() == resource.data.class));
       allow create: if sameSchool(request.resource.data)
         && ('class' in request.resource.data)
+        && validAcademicYear(request.resource.data)
+        && validTerm(request.resource.data)
         && (canManageSchoolRecords()
           || (isTeacher() && assignedClass() is string
             && assignedClass() == request.resource.data.class));
       allow update: if sameSchool(resource.data)
         && sameSchool(request.resource.data)
         && ('class' in request.resource.data)
+        && validAcademicYear(request.resource.data)
+        && validTerm(request.resource.data)
         && (canManageSchoolRecords()
           || (isTeacher() && assignedClass() is string
             && assignedClass() == resource.data.class

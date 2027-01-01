@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuthGuard, isAdmin, isHeadTeacher } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { collection, getDocs, deleteDoc, doc, query, where } from "firebase/firestore";
+import { collection, getDocs, deleteDoc, doc, query, where, updateDoc } from "firebase/firestore";
 import Link from "next/link";
 import { CLASSES, SCHOOL } from "@/lib/school";
 import { registerStudent } from "@/lib/admission";
+import { writeAuditLog } from "@/lib/audit";
 
 type Student = {
   id: string;
@@ -14,6 +15,7 @@ type Student = {
   admissionNumber?: string;
   class?: string;
   photo?: string;
+  status?: "active" | "former";
 };
 
 export default function StudentsPage() {
@@ -25,6 +27,7 @@ export default function StudentsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [includeFormer, setIncludeFormer] = useState(false);
   const [form, setForm] = useState({
     name: "",
     class: CLASSES[0] || "Basic 1",
@@ -57,10 +60,11 @@ export default function StudentsPage() {
   const filteredStudents = useMemo(() => {
     const term = search.trim().toLowerCase();
     return students.filter((student) =>
+      (includeFormer || student.status !== "former") &&
       (selectedClass === "All" || student.class === selectedClass) &&
       (!term || student.name?.toLowerCase().includes(term) || student.admissionNumber?.toLowerCase().includes(term))
     );
-  }, [search, selectedClass, students]);
+  }, [search, selectedClass, includeFormer, students]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,6 +102,27 @@ export default function StudentsPage() {
     await loadStudents();
   };
 
+  const setFormerStatus = async (student: Student, status: "active" | "former") => {
+    if (!isAdmin(profile) && !isHeadTeacher(profile)) return;
+    try {
+      await updateDoc(doc(db, "students", student.id), {
+        status,
+        ...(status === "former" ? { formerAt: new Date().toISOString() } : { formerAt: null }),
+      });
+      await writeAuditLog({
+        actorUid: profile!.uid,
+        actorName: profile?.name || profile?.email,
+        action: status === "former" ? "student.marked_former" : "student.reactivated",
+        entity: "student",
+        entityId: student.id,
+        changes: { name: student.name, status },
+      });
+      await loadStudents();
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : "Could not update student status.");
+    }
+  };
+
   if (loading) return <div className="p-8 text-center">Loading...</div>;
 
   return (
@@ -127,6 +152,10 @@ export default function StudentsPage() {
             <option>All</option>
             {CLASSES.map(c => <option key={c}>{c}</option>)}
           </select>
+          <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm text-gray-700">
+            <input type="checkbox" checked={includeFormer} onChange={(event) => setIncludeFormer(event.target.checked)} />
+            Include former students
+          </label>
           {(isAdmin(profile) || isHeadTeacher(profile)) && (
             <button
               onClick={() => setShowForm(!showForm)}
@@ -176,9 +205,20 @@ export default function StudentsPage() {
                   <div>
                     <p className="font-semibold">{s.name}</p>
                     <p className="text-sm text-gray-500">{s.class} • {s.admissionNumber}</p>
+                    {s.status === "former" && <p className="mt-1 text-xs font-semibold uppercase text-amber-700">Former student</p>}
                   </div>
                 </div>
-                {(isAdmin(profile) || isHeadTeacher(profile)) && (<button onClick={() => deleteStudent(s.id)} className="text-red-600 text-sm">Delete</button>)}
+                {(isAdmin(profile) || isHeadTeacher(profile)) && (
+                  <div className="flex gap-3">
+                    <button
+                      onClick={() => void setFormerStatus(s, s.status === "former" ? "active" : "former")}
+                      className={s.status === "former" ? "text-green-700 text-sm" : "text-amber-700 text-sm"}
+                    >
+                      {s.status === "former" ? "Reactivate" : "Mark former"}
+                    </button>
+                    <button onClick={() => void deleteStudent(s.id)} className="text-red-600 text-sm">Delete</button>
+                  </div>
+                )}
               </div>
             ))
           )}

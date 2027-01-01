@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { canManageAcademicClass, useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { collection, addDoc, getDocs, query, where } from "firebase/firestore";
+import { collection, doc, getDocs, query, setDoc, where } from "firebase/firestore";
 import Link from "next/link";
 import { CLASSES, SCHOOL } from "@/lib/school";
+import { ACADEMIC_TERMS, isAcademicYear, isAcademicTerm } from "@/lib/academic";
+import { writeAuditLog } from "@/lib/audit";
 
-type Student = { id: string; name: string };
+type Student = { id: string; name: string; status?: "active" | "former" };
 
 export default function AttendancePage() {
   const [students, setStudents] = useState<Student[]>([]);
@@ -29,10 +31,12 @@ export default function AttendancePage() {
       where("class", "==", selectedClass),
     );
     const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({
+    return snapshot.docs
+      .filter(d => d.data().status !== "former")
+      .map(d => ({
       id: d.id,
       ...(d.data() as Omit<Student, "id">),
-    }));
+      }));
   }, [selectedClass, profile]);
 
   useEffect(() => {
@@ -65,13 +69,24 @@ export default function AttendancePage() {
       alert("You can only mark attendance for your assigned class.");
       return;
     }
-    if (!academicYear.trim()) {
-      alert("Enter an academic year before saving attendance.");
+    if (!isAcademicYear(academicYear)) {
+      alert("Enter a valid academic year in the format YYYY/YYYY.");
+      return;
+    }
+    if (!isAcademicTerm(term)) {
+      alert("Select Term 1, Term 2 or Term 3.");
       return;
     }
     const today = new Date().toISOString().split("T")[0];
     for (const student of students) {
-      await addDoc(collection(db, "attendance"), {
+      const attendanceId = [
+        SCHOOL.id,
+        student.id,
+        academicYear.replace("/", "-"),
+        term.replace(" ", "-").toLowerCase(),
+        today,
+      ].join("_");
+      await setDoc(doc(db, "attendance", attendanceId), {
         schoolId: SCHOOL.id,
         studentId: student.id,
         studentName: student.name,
@@ -81,6 +96,14 @@ export default function AttendancePage() {
         date: today,
         status: attendance[student.id] || "Present",
         createdAt: new Date().toISOString()
+      });
+      await writeAuditLog({
+        actorUid: profile!.uid,
+        actorName: profile?.name || profile?.email,
+        action: "attendance.saved",
+        entity: "attendance",
+        entityId: attendanceId,
+        changes: { studentId: student.id, class: selectedClass, academicYear, term, date: today, status: attendance[student.id] || "Present" },
       });
     }
     alert("Attendance saved successfully!");
@@ -117,7 +140,7 @@ export default function AttendancePage() {
           <label className="block text-sm font-medium text-gray-800">
             Term
             <select value={term} onChange={(e) => setTerm(e.target.value)} className="border rounded-lg px-3 py-2 w-full">
-              <option>Term 1</option><option>Term 2</option><option>Term 3</option>
+              {ACADEMIC_TERMS.map((academicTerm) => <option key={academicTerm}>{academicTerm}</option>)}
             </select>
           </label>
         </div>
@@ -146,6 +169,22 @@ export default function AttendancePage() {
                   }`}
                 >
                   Absent
+                </button>
+                <button
+                  onClick={() => markAttendance(s.id, "Late")}
+                  className={`px-3 py-1 rounded text-sm ${
+                    attendance[s.id] === "Late" ? "bg-amber-600 text-white" : "bg-gray-200"
+                  }`}
+                >
+                  Late
+                </button>
+                <button
+                  onClick={() => markAttendance(s.id, "Excused")}
+                  className={`px-3 py-1 rounded text-sm ${
+                    attendance[s.id] === "Excused" ? "bg-blue-600 text-white" : "bg-gray-200"
+                  }`}
+                >
+                  Excused
                 </button>
               </div>
             </div>
