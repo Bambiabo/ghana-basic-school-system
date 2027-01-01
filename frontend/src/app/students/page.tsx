@@ -5,6 +5,7 @@ import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, getDocs, updateDoc, doc } from "firebase/firestore";
 import Link from "next/link";
+import StudentRecord from "@/components/StudentRecord";
 import { CLASSES } from "@/lib/school";
 import { registerStudent } from "@/lib/admission";
 
@@ -438,6 +439,7 @@ export default function StudentsPage() {
                     </div>
                   ))}
                 </dl>
+                <StudentRecord key={viewing.id} studentId={viewing.id} />
 
                 {exitOpen && (
                   <form onSubmit={saveExit} className="mt-4 space-y-3 rounded-lg border border-orange-200 bg-orange-50 p-3 text-sm">
