@@ -1,54 +1,48 @@
 ﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 
-type Att = { date?: string; status?: string; updatedAt?: unknown; createdAt?: unknown };
-type Sc = {
-  subject?: string;
+type Att = {
+  date?: string;
+  status?: string;
   term?: string;
   academicYear?: string;
-  classScore?: number | string;
-  examScore?: number | string;
-  score?: number | string;
-  total?: number | string;
+  year?: string;
+  updatedAt?: unknown;
+  createdAt?: unknown;
 };
 
 const stamp = (a: Att) => String(a.updatedAt || a.createdAt || "");
-const num = (v: unknown) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-};
-const totalOf = (s: Sc) => {
-  if (s.classScore !== undefined || s.examScore !== undefined) return num(s.classScore) + num(s.examScore);
-  return num(s.total ?? s.score);
-};
+const yearOf = (a: Att) => String(a.academicYear || a.year || "");
+const termOf = (a: Att) => String(a.term || "");
 
 export default function StudentRecord({ studentId }: { studentId: string }) {
   const [attendance, setAttendance] = useState<Att[]>([]);
-  const [scores, setScores] = useState<Sc[]>([]);
+  const [year, setYear] = useState("All");
+  const [term, setTerm] = useState("All");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      getDocs(query(collection(db, "attendance"), where("studentId", "==", studentId))),
-      getDocs(query(collection(db, "scores"), where("studentId", "==", studentId))),
-    ])
-      .then(([a, s]) => {
+    getDocs(query(collection(db, "attendance"), where("studentId", "==", studentId)))
+      .then((snap) => {
         if (!active) return;
         const byDate = new Map<string, Att>();
-        a.docs.forEach((d) => {
+        snap.docs.forEach((d) => {
           const x = d.data() as Att;
           const key = x.date || d.id;
           const prev = byDate.get(key);
           if (!prev || stamp(x) >= stamp(prev)) byDate.set(key, x);
         });
-        setAttendance(Array.from(byDate.values()).sort((p, q) => (q.date || "").localeCompare(p.date || "")));
-        setScores(s.docs.map((d) => d.data() as Sc));
+        const list = Array.from(byDate.values()).sort((p, q) => (q.date || "").localeCompare(p.date || ""));
+        setAttendance(list);
+        if (list.length > 0) {
+          setYear(yearOf(list[0]) || "All");
+          setTerm(termOf(list[0]) || "All");
+        }
       })
       .catch((e) => active && setError(e instanceof Error ? e.message : "Could not load the record."))
       .finally(() => active && setLoading(false));
@@ -57,70 +51,51 @@ export default function StudentRecord({ studentId }: { studentId: string }) {
     };
   }, [studentId]);
 
+  const years = useMemo(() => Array.from(new Set(attendance.map(yearOf).filter(Boolean))).sort().reverse(), [attendance]);
+  const terms = useMemo(() => Array.from(new Set(attendance.map(termOf).filter(Boolean))).sort(), [attendance]);
+  const rows = useMemo(
+    () => attendance.filter((a) => (year === "All" || yearOf(a) === year) && (term === "All" || termOf(a) === term)),
+    [attendance, year, term]
+  );
+
   if (loading) return <p className="mt-4 text-sm text-gray-500">Loading record...</p>;
   if (error) return <p className="mt-4 text-sm text-red-700">{error}</p>;
 
-  const count = (s: string) => attendance.filter((a) => (a.status || "").toLowerCase() === s).length;
-  const groups = new Map<string, Sc[]>();
-  scores.forEach((s) => {
-    const key = (s.academicYear || "Earlier records") + " - " + (s.term || "Term not set");
-    groups.set(key, [...(groups.get(key) || []), s]);
-  });
-  const shown = showAll ? attendance : attendance.slice(0, 10);
+  const count = (s: string) => rows.filter((a) => (a.status || "").toLowerCase() === s).length;
+  const present = count("present");
+  const absent = count("absent");
 
   return (
-    <div className="mt-5 space-y-5 text-sm">
-      <section>
-        <h3 className="mb-2 font-semibold">Attendance</h3>
-        <div className="grid grid-cols-4 gap-2 text-center">
-          <div className="rounded-lg bg-gray-50 p-2"><div className="font-bold">{attendance.length}</div><div className="text-xs text-gray-500">Days</div></div>
-          <div className="rounded-lg bg-green-50 p-2"><div className="font-bold">{count("present")}</div><div className="text-xs text-gray-500">Present</div></div>
-          <div className="rounded-lg bg-red-50 p-2"><div className="font-bold">{count("absent")}</div><div className="text-xs text-gray-500">Absent</div></div>
-          <div className="rounded-lg bg-yellow-50 p-2"><div className="font-bold">{count("late")}</div><div className="text-xs text-gray-500">Late</div></div>
-        </div>
-        {attendance.length > 0 && (
-          <ul className="mt-2 divide-y rounded-lg border">
-            {shown.map((a, i) => (
-              <li key={(a.date || "") + i} className="flex justify-between px-3 py-1.5">
-                <span>{a.date || "-"}</span>
-                <span className="font-medium">{a.status || "-"}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {attendance.length > 10 && (
-          <button type="button" onClick={() => setShowAll(!showAll)} className="mt-2 text-indigo-700">
-            {showAll ? "Show fewer" : "Show all " + attendance.length + " days"}
-          </button>
-        )}
-        {attendance.length === 0 && <p className="mt-2 text-gray-500">No attendance recorded.</p>}
-      </section>
-      <section>
-        <h3 className="mb-2 font-semibold">Scores</h3>
-        {groups.size === 0 && <p className="text-gray-500">No scores recorded.</p>}
-        {Array.from(groups.entries()).map(([label, rows]) => (
-          <div key={label} className="mb-3">
-            <p className="mb-1 text-xs font-semibold uppercase text-gray-500">{label}</p>
-            <table className="w-full rounded-lg border text-left">
-              <thead className="bg-gray-50 text-xs text-gray-500">
-                <tr><th className="px-2 py-1">Subject</th><th className="px-2 py-1">Class /30</th><th className="px-2 py-1">Exam /70</th><th className="px-2 py-1">Total</th></tr>
-              </thead>
-              <tbody>
-                {rows
-                  .sort((x, y) => (x.subject || "").localeCompare(y.subject || ""))
-                  .map((r, i) => (
-                    <tr key={(r.subject || "") + i} className="border-t">
-                      <td className="px-2 py-1">{r.subject || "-"}</td>
-                      <td className="px-2 py-1">{r.classScore ?? "-"}</td>
-                      <td className="px-2 py-1">{r.examScore ?? "-"}</td>
-                      <td className="px-2 py-1 font-medium">{totalOf(r)}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        ))}
-      </section>
-    </div>
+    <section className="mt-5 text-sm">
+      <h3 className="mb-2 font-semibold">Attendance</h3>
+      <div className="mb-3 grid grid-cols-2 gap-2">
+        <select value={year} onChange={(e) => setYear(e.target.value)} className="rounded-lg border px-2 py-1.5" aria-label="Academic year">
+          <option value="All">All years</option>
+          {years.map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+        <select value={term} onChange={(e) => setTerm(e.target.value)} className="rounded-lg border px-2 py-1.5" aria-label="Term">
+          <option value="All">All terms</option>
+          {terms.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+      </div>
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="rounded-lg bg-gray-50 p-2"><div className="font-bold">{rows.length}</div><div className="text-xs text-gray-500">Days recorded</div></div>
+        <div className="rounded-lg bg-green-50 p-2"><div className="font-bold">{present}</div><div className="text-xs text-gray-500">Present</div></div>
+        <div className="rounded-lg bg-red-50 p-2"><div className="font-bold">{absent}</div><div className="text-xs text-gray-500">Absent</div></div>
+      </div>
+      {rows.length > 0 ? (
+        <ul className="mt-2 max-h-56 divide-y overflow-y-auto rounded-lg border">
+          {rows.map((a, i) => (
+            <li key={(a.date || "") + i} className="flex justify-between gap-2 px-3 py-1.5">
+              <span>{a.date || "-"}</span>
+              <span className="text-gray-500">{[yearOf(a), termOf(a)].filter(Boolean).join(" - ")}</span>
+              <span className="font-medium">{a.status || "-"}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-gray-500">No attendance recorded for this selection.</p>
+      )}
+    </section>
   );
 }
