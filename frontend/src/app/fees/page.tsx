@@ -132,7 +132,7 @@ export default function FeesPage() {
   }, [structures]);
 
   const rows = useMemo(() => {
-    return students.map(s => {
+    return students.filter(s => (s.status || "Active") === "Active").map(s => {
       const base = structureByClass[s.class]?.total || 0;
       const adj = studentFees.find(f => f.studentId === s.id);
       const arrears = adj?.arrears || 0;
