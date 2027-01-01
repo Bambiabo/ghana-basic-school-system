@@ -13,7 +13,7 @@ import {
   validateAssessmentPair,
 } from "@/lib/assessment";
 
-type Student = { id: string; name: string };
+type Student = { id: string; name: string; status?: string };
 type ScoreRow = {
   id?: string;
   academicYear?: string;
@@ -42,7 +42,7 @@ export default function ScoresPage() {
   const loadStudents = useCallback(async () => {
     const studentQuery = query(collection(db, "students"), where("class", "==", selectedClass));
     const studentSnapshot = await getDocs(studentQuery);
-    const classStudents = studentSnapshot.docs.map((studentDoc) => ({
+    const classStudents = studentSnapshot.docs.filter((studentDoc) => (studentDoc.data().status || "Active") === "Active").map((studentDoc) => ({
       id: studentDoc.id,
       ...(studentDoc.data() as Omit<Student, "id">),
     }));
