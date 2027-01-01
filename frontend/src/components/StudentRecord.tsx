@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useState } from "react";
 import { collection, doc, getDocs, query, setDoc, where } from "firebase/firestore";
@@ -138,8 +138,20 @@ export default function StudentRecord({
   }, [studentId, studentClass, showFees]);
 
   const all = useMemo(() => [...attendance, ...scores, ...fees] as Rec[], [attendance, scores, fees]);
-  const years = useMemo(() => Array.from(new Set(all.map(yearOf))).sort().reverse(), [all]);
-  const terms = useMemo(() => Array.from(new Set(all.map(termOf))).sort(), [all]);
+  const years = useMemo(() => {
+    const sep = all.map(yearOf).map((y) => /^\d{4}([\/-])\d{4}$/.exec(y)?.[1]).find(Boolean) || "/";
+    const set = new Set<string>();
+    for (let y = 2024; y <= 2035; y++) set.add(y + sep + (y + 1));
+    all.forEach((a) => set.add(yearOf(a)));
+    const list = Array.from(set);
+    return [...list.filter((y) => y !== NR).sort(), ...list.filter((y) => y === NR)];
+  }, [all]);
+  const terms = useMemo(() => {
+    const set = new Set<string>(["Term 1", "Term 2", "Term 3"]);
+    all.forEach((a) => set.add(termOf(a)));
+    const list = Array.from(set);
+    return [...list.filter((x) => x !== NR).sort(), ...list.filter((x) => x === NR)];
+  }, [all]);
   const match = (a: Rec) => (year === "All" || yearOf(a) === year) && (term === "All" || termOf(a) === term);
   const att = attendance.filter(match);
   const sc = scores.filter(match).sort((m, n) => (m.subject || "").localeCompare(n.subject || ""));
