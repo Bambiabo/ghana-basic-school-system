@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import NextImage from "next/image";
-import { useAuthGuard } from "@/lib/useAuthGuard";
+import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { addDoc, collection, doc, getDocs, query, updateDoc, where } from "firebase/firestore";
 import Link from "next/link";
@@ -265,7 +265,7 @@ export default function ReportsPage() {
   const [bulkReports, setBulkReports] = useState<ReportCardData[]>([]);
   const [printBulkAfterLoad, setPrintBulkAfterLoad] = useState(false);
 
-  const { ready } = useAuthGuard({ requireAcademics: true });
+  const { ready, profile } = useAuthGuard({ requireAcademics: true });
 
   const loadStudents = useCallback(async () => {
     const snapshot = await getDocs(
@@ -511,6 +511,7 @@ export default function ReportsPage() {
     <main className="min-h-screen bg-gray-100 text-gray-900">
       <header className="bg-indigo-900 text-white p-4 flex justify-between items-center print:hidden">
         <h1 className="text-xl font-bold">Terminal Reports</h1>
+        {isAdmin(profile) && (<Link href="/promotion" className="text-sm underline">Year-end promotion</Link>)}
         <Link href="/dashboard" className="text-sm">← Back to dashboard</Link>
       </header>
 
