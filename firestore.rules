@@ -12,18 +12,22 @@ service cloud.firestore {
     function profilePath() {
       return /databases/$(database)/documents/users/$(request.auth.uid);
     }
+    function schoolId() {
+      return 'vibrant-educational-complex';
+    }
+    function profileBelongsToSchool() {
+      return hasProfile()
+        && get(profilePath()).data.schoolId == schoolId();
+    }
     function hasProfile() {
       return signedIn() && exists(profilePath());
     }
-    function isDesignatedAdminEmail() {
-      return signedIn() && request.auth.token.email != null
-        && request.auth.token.email.lower() in ['vibcokids@gmail.com', 'bambiabo.tech@gmail.com'];
-    }
     function approved() {
-      return isDesignatedAdminEmail() || (hasProfile() && get(profilePath()).data.status == 'approved');
+      return profileBelongsToSchool()
+        && get(profilePath()).data.status == 'approved';
     }
     function isAdmin() {
-      return isDesignatedAdminEmail() || (approved() && get(profilePath()).data.role == 'admin');
+      return approved() && get(profilePath()).data.role == 'admin';
     }
     function isHeadTeacher() {
       return approved() && get(profilePath()).data.role in ['head_teacher', 'head teacher', 'headmaster'];
@@ -43,6 +47,9 @@ service cloud.firestore {
     }
     function canManageFees() {
       return isAdmin() || isHeadTeacher();
+    }
+    function sameSchool(data) {
+      return approved() && data.schoolId == schoolId();
     }
     function validAssessment(data) {
       return data.classScore is number
@@ -76,26 +83,32 @@ service cloud.firestore {
     // Staff profiles, stored at users/{uid}
     match /users/{userId} {
       // A user may read their own profile; admins may read all profiles.
-      allow read: if (signedIn() && request.auth.uid == userId) || isAdmin();
-      // Self-registration: designated admin emails register with admin/approved, others start as pending teacher.
+      allow read: if (signedIn() && request.auth.uid == userId && profileBelongsToSchool())
+        || (isAdmin() && sameSchool(resource.data));
+      // Public registration is limited to a pending teacher or a designated admin profile.
       allow create: if signedIn()
         && request.auth.uid == userId
         && request.resource.data.uid == request.auth.uid
+        && request.resource.data.schoolId == schoolId()
         && (
           (request.resource.data.role == 'teacher'
             && request.resource.data.status == 'pending'
             && (!('assignedClass' in request.resource.data) || request.resource.data.assignedClass == ''))
-          || (isDesignatedAdminEmail() && request.resource.data.role == 'admin' && request.resource.data.status == 'approved')
+          || (request.auth.token.email != null
+            && request.auth.token.email.lower() in ['vibcokids@gmail.com', 'bambiabo.tech@gmail.com']
+            && request.resource.data.role == 'admin'
+            && request.resource.data.status == 'approved')
         );
       // Admins manage everything else (approve, revoke, migrate, delete).
-      allow create, update, delete: if isAdmin();
+      allow update, delete: if isAdmin() && sameSchool(resource.data);
     }
 
     // School records
     match /students/{docId} {
-      allow read: if approved()
+      allow read: if sameSchool(resource.data)
         && canReadClass(resource.data.class);
-      allow create: if canManageSchoolRecords()
+      allow create: if sameSchool(request.resource.data)
+        && canManageSchoolRecords()
         && request.resource.data.keys().hasAll(['admissionNumber', 'admissionYear', 'admissionSequence', 'admissionNumberKey'])
         && request.resource.data.admissionNumber is string
         && request.resource.data.admissionYear is string
@@ -105,16 +118,18 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/admissionNumbers/$(request.resource.data.admissionNumberKey)).data.studentId == docId
         && getAfter(/databases/$(database)/documents/admissionNumbers/$(request.resource.data.admissionNumberKey)).data.admissionNumber == request.resource.data.admissionNumber
         && getAfter(/databases/$(database)/documents/admissionNumbers/$(request.resource.data.admissionNumberKey)).data.sequence == request.resource.data.admissionSequence;
-      allow update: if canManageSchoolRecords()
+      allow update: if sameSchool(resource.data)
+        && sameSchool(request.resource.data)
+        && (canManageSchoolRecords()
         || (canReadClass(resource.data.class)
           && canReadClass(request.resource.data.class)
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['admissionNumber', 'admissionYear', 'admissionSequence', 'admissionNumberKey']));
-      allow delete: if isAdmin();
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['admissionNumber', 'admissionYear', 'admissionSequence', 'admissionNumberKey'])));
+      allow delete: if isAdmin() && sameSchool(resource.data);
     }
     match /admissionCounters/{counterId} {
-      allow read: if approved();
-      allow create: if approved()
-        && request.resource.data.keys().hasOnly(['schoolCode', 'admissionYear', 'lastIssued', 'updatedAt'])
+      allow read: if approved() && resource.data.schoolId == schoolId();
+      allow create: if sameSchool(request.resource.data)
+        && request.resource.data.keys().hasOnly(['schoolId', 'schoolCode', 'admissionYear', 'lastIssued', 'updatedAt'])
         && request.resource.data.schoolCode is string
         && request.resource.data.schoolCode.matches('^[A-Z0-9]{2,8}$')
         && request.resource.data.admissionYear is string
@@ -122,7 +137,8 @@ service cloud.firestore {
         && request.resource.data.lastIssued is int
         && request.resource.data.lastIssued >= 1
         && counterId == request.resource.data.schoolCode + '-' + request.resource.data.admissionYear;
-      allow update: if approved()
+      allow update: if sameSchool(resource.data)
+        && sameSchool(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastIssued', 'updatedAt'])
         && request.resource.data.schoolCode == resource.data.schoolCode
         && request.resource.data.admissionYear == resource.data.admissionYear
@@ -130,9 +146,9 @@ service cloud.firestore {
       allow delete: if false;
     }
     match /admissionNumbers/{allocationId} {
-      allow read: if approved();
-      allow create: if approved()
-        && request.resource.data.keys().hasOnly(['schoolCode', 'admissionYear', 'sequence', 'admissionNumber', 'studentId', 'issuedAt'])
+      allow read: if approved() && resource.data.schoolId == schoolId();
+      allow create: if sameSchool(request.resource.data)
+        && request.resource.data.keys().hasOnly(['schoolId', 'schoolCode', 'admissionYear', 'sequence', 'admissionNumber', 'studentId', 'issuedAt'])
         && request.resource.data.schoolCode is string
         && request.resource.data.schoolCode.matches('^[A-Z0-9]{2,8}$')
         && request.resource.data.admissionYear is string
@@ -147,63 +163,75 @@ service cloud.firestore {
       allow update, delete: if false;
     }
     match /scores/{docId} {
-      allow read: if approved() && canReadClass(resource.data.class);
-      allow create: if approved()
+      allow read: if sameSchool(resource.data) && canReadClass(resource.data.class);
+      allow create: if sameSchool(request.resource.data)
+        && approved()
         && validAssessment(request.resource.data)
         && canReadClass(request.resource.data.class);
-      allow update: if approved()
+      allow update: if sameSchool(resource.data)
+        && sameSchool(request.resource.data)
+        && canReadClass(resource.data.class)
         && canReadClass(request.resource.data.class)
+        && (!isTeacher() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['class','schoolId','studentId']))
         && (validAssessment(request.resource.data) || validLegacyScoreMigration());
-      allow delete: if canManageSchoolRecords()
-        || (isTeacher() && assignedClass() is string && assignedClass() == resource.data.class);
+      allow delete: if isAdmin() || (isHeadTeacher() && sameSchool(resource.data));
     }
     match /attendance/{docId} {
-      allow read: if approved() && canReadClass(resource.data.class);
-      allow create: if approved()
+      allow read: if sameSchool(resource.data) && canReadClass(resource.data.class);
+      allow create: if sameSchool(request.resource.data)
+        && approved()
         && canReadClass(request.resource.data.class);
-      allow update: if approved()
+      allow update: if sameSchool(resource.data)
+        && sameSchool(request.resource.data)
         && canReadClass(resource.data.class)
         && canReadClass(request.resource.data.class);
-      allow delete: if canManageSchoolRecords();
+      allow delete: if isAdmin() || (isHeadTeacher() && sameSchool(resource.data));
     }
     match /comments/{docId} {
-      allow read: if approved()
+      allow read: if sameSchool(resource.data)
         && (canManageSchoolRecords()
           || (isTeacher() && 'class' in resource.data
             && assignedClass() is string
             && assignedClass() == resource.data.class));
-      allow create: if approved()
+      allow create: if sameSchool(request.resource.data)
         && ('class' in request.resource.data)
         && (canManageSchoolRecords()
           || (isTeacher() && assignedClass() is string
             && assignedClass() == request.resource.data.class));
-      allow update: if approved()
+      allow update: if sameSchool(resource.data)
+        && sameSchool(request.resource.data)
         && ('class' in request.resource.data)
         && (canManageSchoolRecords()
           || (isTeacher() && assignedClass() is string
             && assignedClass() == resource.data.class
             && assignedClass() == request.resource.data.class));
-      allow delete: if canManageSchoolRecords();
+      allow delete: if canManageSchoolRecords() && sameSchool(resource.data);
     }
 
     // School fees (admins and bursars only)
     match /feeStructures/{docId} {
-      allow read: if canManageFees();
-      allow write: if isAdmin();
+      allow read: if canManageFees() && sameSchool(resource.data);
+      allow create: if isAdmin() && sameSchool(request.resource.data);
+      allow update, delete: if isAdmin() && sameSchool(resource.data) && sameSchool(request.resource.data);
     }
     match /studentFees/{docId} {
-      allow read, write: if canManageFees();
+      allow read: if canManageFees() && sameSchool(resource.data);
+      allow create: if canManageFees() && sameSchool(request.resource.data);
+      allow update, delete: if canManageFees() && sameSchool(resource.data) && sameSchool(request.resource.data);
     }
     match /payments/{docId} {
-      allow read: if canManageFees();
+      allow read: if canManageFees() && sameSchool(resource.data);
       // Payments are recorded by the signed-in staff member and start un-voided.
       allow create: if canManageFees()
+        && sameSchool(request.resource.data)
         && request.resource.data.recordedBy == request.auth.uid
         && request.resource.data.voided == false
         && request.resource.data.amount is number
         && request.resource.data.amount > 0;
       // Only an admin can void a payment, and only the void fields may change.
       allow update: if isAdmin()
+        && sameSchool(resource.data)
+        && sameSchool(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voided', 'voidReason', 'voidedAt'])
         && request.resource.data.voided == true;
       // Payments are never deleted, keeping a full audit trail.
@@ -212,8 +240,9 @@ service cloud.firestore {
 
     // Append-only audit trail. Staff may create entries only for themselves.
     match /auditLogs/{docId} {
-      allow read: if canManageSchoolRecords();
+      allow read: if canManageSchoolRecords() && sameSchool(resource.data);
       allow create: if approved()
+        && sameSchool(request.resource.data)
         && request.resource.data.actorUid == request.auth.uid
         && request.resource.data.keys().hasAll(['actorUid', 'action', 'entity', 'entityId', 'createdAt'])
         && request.resource.data.action is string
@@ -224,15 +253,21 @@ service cloud.firestore {
 
     // Year-end promotion history is maintained by administrators and the head teacher.
     match /classHistory/{docId} {
-      allow read: if approved();
-      allow create, update: if canManageSchoolRecords();
-      allow delete: if isAdmin();
+      allow read: if sameSchool(resource.data)
+        && (canManageSchoolRecords()
+          || (isTeacher() && 'class' in resource.data
+            && assignedClass() is string
+            && assignedClass() == resource.data.class));
+      allow create, update: if canManageSchoolRecords()
+        && sameSchool(request.resource.data);
+      allow delete: if isAdmin() && sameSchool(resource.data);
     }
 
     // SMS delivery records are admin-only in Firestore.
     match /smsLogs/{docId} {
-      allow read: if isAdmin();
-      allow create, update, delete: if isAdmin();
+      allow read: if isAdmin() && sameSchool(resource.data);
+      allow create: if isAdmin() && sameSchool(request.resource.data);
+      allow update, delete: if isAdmin() && sameSchool(resource.data) && sameSchool(request.resource.data);
     }
 
     // Everything else is closed.

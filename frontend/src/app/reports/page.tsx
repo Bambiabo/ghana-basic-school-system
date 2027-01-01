@@ -112,7 +112,11 @@ export default function ReportsPage() {
       return [];
     }
     const snapshot = await getDocs(
-      query(collection(db, "students"), where("class", "==", selectedClass))
+      query(
+        collection(db, "students"),
+        where("schoolId", "==", SCHOOL.id),
+        where("class", "==", selectedClass),
+      )
     );
     return snapshot.docs.map((studentDoc) => ({
       id: studentDoc.id,
@@ -152,16 +156,19 @@ export default function ReportsPage() {
     const [scoreSnapshot, commentSnapshot, attendanceSnapshot] = await Promise.all([
         getDocs(query(
           collection(db, "scores"),
+          where("schoolId", "==", SCHOOL.id),
           where("studentId", "==", student.id),
           where("term", "==", term)
         )),
         getDocs(query(
           collection(db, "comments"),
+          where("schoolId", "==", SCHOOL.id),
           where("studentId", "==", student.id),
           where("term", "==", term)
         )),
         getDocs(query(
           collection(db, "attendance"),
+          where("schoolId", "==", SCHOOL.id),
           where("studentId", "==", student.id)
         )),
     ]);
@@ -331,6 +338,7 @@ export default function ReportsPage() {
     }
     setSavingComments(true);
     const data = {
+      schoolId: SCHOOL.id,
       studentId: selectedStudent.id,
       studentName: selectedStudent.name,
       class: selectedStudent.class,

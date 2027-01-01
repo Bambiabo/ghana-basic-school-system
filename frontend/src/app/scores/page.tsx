@@ -44,7 +44,11 @@ export default function ScoresPage() {
     if (!canManageAcademicClass(profile, selectedClass)) {
       return { students: [] as Student[], scores: {} as Record<string, ScoreRow> };
     }
-    const studentQuery = query(collection(db, "students"), where("class", "==", selectedClass));
+    const studentQuery = query(
+      collection(db, "students"),
+      where("schoolId", "==", SCHOOL.id),
+      where("class", "==", selectedClass),
+    );
     const studentSnapshot = await getDocs(studentQuery);
     const classStudents = studentSnapshot.docs.map((studentDoc) => ({
       id: studentDoc.id,
@@ -54,6 +58,7 @@ export default function ScoresPage() {
     for (const student of classStudents) {
       const scoreQuery = query(
         collection(db, "scores"),
+        where("schoolId", "==", SCHOOL.id),
         where("studentId", "==", student.id),
         where("subject", "==", subject),
         where("term", "==", term)
@@ -134,6 +139,7 @@ export default function ScoresPage() {
     try {
       for (const { student, score } of pending) {
         const scoreData = {
+          schoolId: SCHOOL.id,
           studentId: student.id,
           studentName: student.name,
           class: selectedClass,

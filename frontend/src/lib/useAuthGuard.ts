@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { onAuthStateChanged, signOut, User } from "firebase/auth";
 import { collection, doc, getDoc, getDocs, limit, query, where } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
-import { ADMIN_EMAILS } from "@/lib/school";
+import { SCHOOL } from "@/lib/school";
 
 export type UserProfile = {
   id: string;
@@ -14,13 +14,8 @@ export type UserProfile = {
   role?: string;
   status?: string;
   assignedClass?: string;
+  schoolId?: string;
 };
-
-export function isSystemAdminEmail(email?: string | null): boolean {
-  if (!email) return false;
-  const target = email.trim().toLowerCase();
-  return ADMIN_EMAILS.some(a => a.trim().toLowerCase() === target);
-}
 
 /**
  * Loads the Firestore profile for a signed-in user.
@@ -32,38 +27,25 @@ export async function getUserProfile(user: User): Promise<UserProfile | null> {
     const snap = await getDoc(doc(db, "users", user.uid));
     if (snap.exists()) {
       const data = snap.data() as Omit<UserProfile, "id">;
-      if (isSystemAdminEmail(user.email || data.email)) {
-        return { id: snap.id, ...data, role: "admin", status: "approved" };
-      }
       return { id: snap.id, ...data };
     }
   } catch {
     // ignore and try the legacy lookup
   }
   try {
-    const legacy = await getDocs(query(collection(db, "users"), where("uid", "==", user.uid), limit(1)));
+    const legacy = await getDocs(query(
+      collection(db, "users"),
+      where("schoolId", "==", SCHOOL.id),
+      where("uid", "==", user.uid),
+      limit(1),
+    ));
     if (!legacy.empty) {
       const d = legacy.docs[0];
       const data = d.data() as Omit<UserProfile, "id">;
-      if (isSystemAdminEmail(user.email || data.email)) {
-        return { id: d.id, ...data, role: "admin", status: "approved" };
-      }
       return { id: d.id, ...data };
     }
   } catch {
     // blocked by security rules or not found
-  }
-
-  // If user is a designated system admin but has no profile yet, return an approved admin profile
-  if (isSystemAdminEmail(user.email)) {
-    return {
-      id: user.uid,
-      uid: user.uid,
-      name: user.displayName || "Admin",
-      email: user.email || undefined,
-      role: "admin",
-      status: "approved",
-    };
   }
 
   return null;
@@ -71,8 +53,7 @@ export async function getUserProfile(user: User): Promise<UserProfile | null> {
 
 export function isApproved(profile: UserProfile | null) {
   if (!profile) return false;
-  if (isSystemAdminEmail(profile.email)) return true;
-  return profile.status === "approved";
+  return profile.status === "approved" && profile.schoolId === "vibrant-educational-complex";
 }
 
 export function normalizedRole(profile: UserProfile | null): "admin" | "head_teacher" | "teacher" | "" {
@@ -85,7 +66,6 @@ export function normalizedRole(profile: UserProfile | null): "admin" | "head_tea
 
 export function isAdmin(profile: UserProfile | null) {
   if (!profile) return false;
-  if (isSystemAdminEmail(profile.email)) return true;
   return isApproved(profile) && normalizedRole(profile) === "admin";
 }
 
@@ -155,7 +135,7 @@ export function useAuthGuard(options: {
       setReady(true);
     });
     return () => unsubscribe();
-  }, [router, requireAdmin, requireFees]);
+  }, [router, requireAdmin, requireHeadTeacher, requireFees, requireAcademics]);
 
   return { user, profile, ready };
 }

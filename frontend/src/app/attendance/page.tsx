@@ -23,7 +23,11 @@ export default function AttendancePage() {
     if (!canManageAcademicClass(profile, selectedClass)) {
       return [];
     }
-    const q = query(collection(db, "students"), where("class", "==", selectedClass));
+    const q = query(
+      collection(db, "students"),
+      where("schoolId", "==", SCHOOL.id),
+      where("class", "==", selectedClass),
+    );
     const snapshot = await getDocs(q);
     return snapshot.docs.map(d => ({
       id: d.id,
@@ -68,6 +72,7 @@ export default function AttendancePage() {
     const today = new Date().toISOString().split("T")[0];
     for (const student of students) {
       await addDoc(collection(db, "attendance"), {
+        schoolId: SCHOOL.id,
         studentId: student.id,
         studentName: student.name,
         class: selectedClass,

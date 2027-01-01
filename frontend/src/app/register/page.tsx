@@ -33,6 +33,7 @@ export default function RegisterPage() {
         uid: user.uid,
         name: name.trim(),
         email: cleanEmail,
+        schoolId: SCHOOL.id,
         role: isAdminEmail ? "admin" : "teacher",
         status: isAdminEmail ? "approved" : "pending",
         ...(isAdminEmail ? {} : { assignedClass: "" }),

@@ -117,10 +117,10 @@ export default function FeesPage() {
     setError("");
     try {
       const [st, fs, sf, pay] = await Promise.all([
-        getDocs(collection(db, "students")),
-        getDocs(query(collection(db, "feeStructures"), where("year", "==", year), where("term", "==", term))),
-        getDocs(query(collection(db, "studentFees"), where("year", "==", year), where("term", "==", term))),
-        getDocs(query(collection(db, "payments"), where("year", "==", year), where("term", "==", term))),
+        getDocs(query(collection(db, "students"), where("schoolId", "==", SCHOOL.id))),
+        getDocs(query(collection(db, "feeStructures"), where("schoolId", "==", SCHOOL.id), where("year", "==", year), where("term", "==", term))),
+        getDocs(query(collection(db, "studentFees"), where("schoolId", "==", SCHOOL.id), where("year", "==", year), where("term", "==", term))),
+        getDocs(query(collection(db, "payments"), where("schoolId", "==", SCHOOL.id), where("year", "==", year), where("term", "==", term))),
       ]);
       setStudents(st.docs.map(d => ({ id: d.id, ...d.data() } as StudentRecord)).sort((a, b) => (a.name || "").localeCompare(b.name || "")));
       setStructures(fs.docs.map(d => ({ id: d.id, ...d.data() } as FeeStructure)));
@@ -517,7 +517,7 @@ function FeeStructureEditor({
       for (const c of targets) {
         const id = `${year.replace("/", "-")}_${term.replace(" ", "")}_${c.replace(" ", "")}`;
         await setDoc(doc(db, "feeStructures", id), {
-          year, term, class: c, items: clean, total: totalClean, updatedAt: new Date().toISOString(),
+          schoolId: SCHOOL.id, year, term, class: c, items: clean, total: totalClean, updatedAt: new Date().toISOString(),
         });
         await writeAuditLog({
           actorUid,
@@ -763,6 +763,7 @@ function PaymentModal({
     setError("");
     try {
       const data = {
+        schoolId: SCHOOL.id,
         receiptNo: makeReceiptNo(),
         studentId: s.id,
         studentName: s.name || "",
@@ -858,7 +859,7 @@ function AdjustModal({
     try {
       const id = `${year.replace("/", "-")}_${term.replace(" ", "")}_${s.id}`;
       await setDoc(doc(db, "studentFees", id), {
-        studentId: s.id, year, term, arrears: a, discount: d, note: note.trim(), updatedAt: new Date().toISOString(),
+        schoolId: SCHOOL.id, studentId: s.id, year, term, arrears: a, discount: d, note: note.trim(), updatedAt: new Date().toISOString(),
       });
       await writeAuditLog({
         actorUid,

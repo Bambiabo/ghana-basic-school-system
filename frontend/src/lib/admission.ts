@@ -76,12 +76,14 @@ export async function registerStudent(student: NewStudent) {
     }
 
     transaction.set(counterRef, {
+      schoolId: SCHOOL.id,
       schoolCode,
       admissionYear: admissionYearLabel,
       lastIssued: sequence,
       updatedAt: serverTimestamp(),
     });
     transaction.set(allocationRef, {
+      schoolId: SCHOOL.id,
       schoolCode,
       admissionYear: admissionYearLabel,
       sequence,
@@ -91,6 +93,7 @@ export async function registerStudent(student: NewStudent) {
     });
     transaction.set(studentRef, {
       ...student,
+      schoolId: SCHOOL.id,
       admissionNumber,
       admissionYear: admissionYearLabel,
       admissionSequence: sequence,

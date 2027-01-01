@@ -1,5 +1,6 @@
 // School details shown across the app and on printed report cards.
 export const SCHOOL = {
+  id: "vibrant-educational-complex",
   name: "Vibrant Educational Complex",
   shortName: "V.E.C",
   motto: "Vision, Integrity & Excellence",

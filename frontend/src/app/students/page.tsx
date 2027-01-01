@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuthGuard, isAdmin, isHeadTeacher } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { collection, getDocs, deleteDoc, doc } from "firebase/firestore";
+import { collection, getDocs, deleteDoc, doc, query, where } from "firebase/firestore";
 import Link from "next/link";
-import { CLASSES } from "@/lib/school";
+import { CLASSES, SCHOOL } from "@/lib/school";
 import { registerStudent } from "@/lib/admission";
 
 type Student = {
@@ -37,7 +37,7 @@ export default function StudentsPage() {
   const { ready, profile } = useAuthGuard();
 
   const loadStudents = useCallback(async () => {
-    const snapshot = await getDocs(collection(db, "students"));
+    const snapshot = await getDocs(query(collection(db, "students"), where("schoolId", "==", SCHOOL.id)));
     const data = snapshot.docs
       .map(d => ({ id: d.id, ...d.data() })) as Student[];
     if (profile?.role === "teacher") {

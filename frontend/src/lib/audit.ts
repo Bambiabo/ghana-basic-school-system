@@ -1,5 +1,6 @@
 import { addDoc, collection, serverTimestamp } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { SCHOOL } from "@/lib/school";
 
 export type AuditEntity =
   | "fee_structure"
@@ -18,6 +19,7 @@ export async function writeAuditLog(input: {
   changes?: Record<string, unknown>;
 }) {
   await addDoc(collection(db, "auditLogs"), {
+    schoolId: SCHOOL.id,
     actorUid: input.actorUid,
     ...(input.actorName ? { actorName: input.actorName } : {}),
     action: input.action,

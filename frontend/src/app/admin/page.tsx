@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { collection, getDocs, updateDoc, setDoc, doc, deleteDoc } from "firebase/firestore";
+import { collection, getDocs, updateDoc, setDoc, doc, deleteDoc, query, where } from "firebase/firestore";
 import Link from "next/link";
 import { SCHOOL, ADMIN_EMAILS, CLASSES } from "@/lib/school";
 
@@ -25,7 +25,7 @@ export default function AdminPage() {
   const { ready, profile } = useAuthGuard({ requireAdmin: true });
 
   const loadUsers = useCallback(async () => {
-    const snapshot = await getDocs(collection(db, "users"));
+    const snapshot = await getDocs(query(collection(db, "users"), where("schoolId", "==", SCHOOL.id)));
     const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as AdminUser));
     setUsers(data);
   }, []);
@@ -77,7 +77,11 @@ export default function AdminPage() {
       const backup: Record<string, Array<{ id: string } & Record<string, unknown>>> = {};
 
       for (const col of collections) {
-        const snapshot = await getDocs(collection(db, col));
+        const snapshot = await getDocs(
+          col === "users"
+            ? query(collection(db, col), where("schoolId", "==", SCHOOL.id))
+            : query(collection(db, col), where("schoolId", "==", SCHOOL.id)),
+        );
         backup[col] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       }
 
@@ -175,8 +179,6 @@ export default function AdminPage() {
                   <p className="text-sm text-gray-500">{u.email} • approved</p>
                   {u.uid === profile?.uid ? (
                     <p className="text-xs text-gray-500 mt-1">Role: {u.role}</p>
-                  ) : ADMIN_EMAILS.some(a => a.toLowerCase() === u.email?.toLowerCase()) ? (
-                    <p className="text-xs text-green-700 font-semibold mt-1">Role: Admin (Designated)</p>
                   ) : (
                     <div className="mt-2 flex flex-wrap gap-2">
                       <select
@@ -205,8 +207,6 @@ export default function AdminPage() {
                 </div>
                 {u.uid === profile?.uid ? (
                   <span className="text-xs text-gray-500">You</span>
-                ) : ADMIN_EMAILS.some(a => a.toLowerCase() === u.email?.toLowerCase()) ? (
-                  <span className="text-xs bg-green-100 text-green-800 px-2.5 py-1 rounded-full font-medium">Primary Admin</span>
                 ) : (
                 <div className="space-x-2">
                   <button onClick={() => revokeUser(u.id)} className="bg-yellow-600 text-white px-3 py-1 rounded text-sm">
