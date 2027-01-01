@@ -64,6 +64,9 @@ type AttendanceRecord = {
   academicYear?: string;
   term?: string;
   status?: string;
+  date?: string;
+  updatedAt?: string;
+  createdAt?: string;
 };
 type ReportCardData = {
   student: Student;
@@ -337,11 +340,18 @@ export default function ReportsPage() {
       ? { ...EMPTY_COMMENTS, ...(matchingComment.data() as CommentRecord) }
       : { ...EMPTY_COMMENTS };
 
-    const periodAttendance = attendanceSnapshot.docs
+    const periodAttendanceRaw = attendanceSnapshot.docs
       .map((attendanceDoc) => attendanceDoc.data() as AttendanceRecord)
       .filter((record) => record.term === term &&
         (record.academicYear === academicYear ||
           (includeLegacyRecords && !record.academicYear)));
+    const byDate = new Map<string, AttendanceRecord>();
+    periodAttendanceRaw.forEach((record, index) => {
+      const key = record.date || `no-date-${index}`;
+      const prev = byDate.get(key);
+      if (!prev || String(record.updatedAt || record.createdAt || "") >= String(prev.updatedAt || prev.createdAt || "")) byDate.set(key, record);
+    });
+    const periodAttendance = [...byDate.values()];
     let reportAttendance = "Not recorded for this term";
     if (periodAttendance.length > 0) {
       const present = periodAttendance.filter((record) => record.status === "Present").length;
