@@ -6,6 +6,7 @@ import { db } from "@/lib/firebase";
 import { collection, getDocs, updateDoc, doc } from "firebase/firestore";
 import Link from "next/link";
 import StudentRecord from "@/components/StudentRecord";
+import ClassHistory from "@/components/ClassHistory";
 import { CLASSES } from "@/lib/school";
 import { registerStudent } from "@/lib/admission";
 
@@ -439,6 +440,7 @@ export default function StudentsPage() {
                     </div>
                   ))}
                 </dl>
+                <ClassHistory key={viewing.id} studentId={viewing.id} />
                 <StudentRecord key={viewing.id} studentId={viewing.id} studentClass={viewing.class || ""} showFees={isAdmin(profile) || (profile as unknown as { role?: string } | null)?.role === "bursar"} />
 
                 {exitOpen && (
