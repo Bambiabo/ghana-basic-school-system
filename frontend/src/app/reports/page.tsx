@@ -248,6 +248,7 @@ export default function ReportsPage() {
   const [selectedClass, setSelectedClass] = useState(CLASSES[0] || "Basic 1");
   const [academicYear, setAcademicYear] = useState(SCHOOL.academicYear);
   const [includeLegacyRecords, setIncludeLegacyRecords] = useState(false);
+  const [includeFormer, setIncludeFormer] = useState(false);
   const [term, setTerm] = useState("Term 1");
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [scores, setScores] = useState<ReportScore[]>([]);
@@ -270,11 +271,11 @@ export default function ReportsPage() {
     const snapshot = await getDocs(
       query(collection(db, "students"), where("class", "==", selectedClass))
     );
-    return snapshot.docs.map((studentDoc) => ({
+    return snapshot.docs.filter((studentDoc) => includeFormer || (studentDoc.data().status || "Active") === "Active").map((studentDoc) => ({
       id: studentDoc.id,
       ...(studentDoc.data() as Omit<Student, "id">),
     }));
-  }, [selectedClass]);
+  }, [selectedClass, includeFormer]);
 
   useEffect(() => {
     if (!ready) return;
@@ -617,7 +618,8 @@ export default function ReportsPage() {
                 Print / Save as PDF
               </button>
             </div>
-            {message && <p className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900 print:hidden" role="status">{message}</p>}
+            <label className="mb-4 flex items-center gap-2 text-sm font-medium text-gray-800 print:hidden"><input type="checkbox" checked={includeFormer} onChange={(e) => setIncludeFormer(e.target.checked)} />Include former students (withdrawn, transferred, graduated)</label>
+        {message && <p className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900 print:hidden" role="status">{message}</p>}
 
             <article className="terminal-report bg-white border border-gray-300 shadow-lg">
               <header className="terminal-report-header">
