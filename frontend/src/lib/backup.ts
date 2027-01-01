@@ -105,6 +105,35 @@ function generic(sheet: string, docs: Doc[], students: Record<string, Doc>) {
   return table(sheet, keys.map(pretty), rows.map(r => keys.map(k => cv(r[k]))));
 }
 
+const num = (x: any) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+
+function scoresSheet(docs: Doc[], students: Record<string, Doc>) {
+  const rows = docs.map(d => {
+    const s = students[d.studentId] || {};
+    const parts = [d.cat1, d.cat2, d.project].map(num).filter(n => n !== null) as number[];
+    const classScore = num(d.classScore) ?? (parts.length ? parts.reduce((a, b) => a + b, 0) : null);
+    const exam = num(d.examScore) ?? num(d.exam);
+    const total = classScore === null && exam === null ? null : (classScore ?? 0) + (exam ?? 0);
+    return {
+      name: String(d.studentName || s.name || ""),
+      adm: d.admissionNumber || s.admissionNumber || "",
+      cls: String(d.class || s.class || ""),
+      year: d.academicYear || "",
+      term: d.term || "",
+      subject: d.subject || "",
+      classScore, exam, total,
+      updated: d.updatedAt || d.createdAt || "",
+    };
+  });
+  const ci = (c: string) => { const i = CLASSES.indexOf(c); return i < 0 ? 99 : i; };
+  rows.sort((a, b) => ci(a.cls) - ci(b.cls) || a.name.localeCompare(b.name) || String(a.year).localeCompare(String(b.year)) || String(a.term).localeCompare(String(b.term)) || String(a.subject).localeCompare(String(b.subject)));
+  return table(
+    "Scores",
+    ["Student", "Admission No.", "Class", "Academic Year", "Term", "Subject", "Class Score", "Exam Score", "Total", "Last Updated"],
+    rows.map(r => [cv(r.name), cv(r.adm), cv(r.cls), cv(r.year), cv(r.term), cv(r.subject), r.classScore, r.exam, r.total, cv(r.updated)])
+  );
+}
+
 export async function downloadExcelBackup(preparedBy: string) {
   const { data, failed } = await readAll();
 
@@ -121,7 +150,7 @@ export async function downloadExcelBackup(preparedBy: string) {
   );
   const studentRows = students.map((s, i) => [
     i + 1, cv(s.admissionNumber), cv(s.name), cv(s.class), cv(s.gender), cv(s.dateOfBirth), cv(s.admissionDate),
-    s.status || "Active", cv(s.statusDate), cv(s.statusReason), cv(s.guardianName), cv(s.guardianPhone),
+    s.status || "Active", cv(s.statusDate), cv(s.statusReason), cv(s.guardianName || s.guardian), cv(s.guardianPhone || s.phone),
     cv(s.nhisNumber), s.hasCondition || "Not recorded", cv(s.conditionDetails), cv(s.allergies),
   ]);
 
@@ -169,8 +198,9 @@ export async function downloadExcelBackup(preparedBy: string) {
     ),
     table("Attendance", ["Date", "Class", "Student", "Admission No.", "Status", "Term", "Academic Year"], attendanceRows),
   ];
+  if (data.scores.length) sheets.push(scoresSheet(data.scores, studentMap));
   const extras: [string, string][] = [
-    ["scores", "Scores"], ["comments", "Comments"], ["feeStructures", "Fee Structures"], ["studentFees", "Fee Adjustments"], ["payments", "Payments"],
+    ["comments", "Comments"], ["feeStructures", "Fee Structures"], ["studentFees", "Fee Adjustments"], ["payments", "Payments"],
   ];
   for (const [key, name] of extras) if (data[key].length) sheets.push(generic(name, data[key], studentMap));
   sheets.push(table("Staff", ["Name", "Email", "Role", "Status"], staffRows));
