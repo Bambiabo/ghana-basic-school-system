@@ -76,6 +76,7 @@ type ReportCardData = {
   attendanceSummary: string;
   commentId: string | null;
   commentAcademicYear: string | null;
+  promotion?: string;
 };
 
 const EMPTY_COMMENTS: CommentRecord = {
@@ -215,6 +216,15 @@ function PrintableReportCard({
         </div>
       </section>
 
+      {report.promotion && (
+      <section className="terminal-report-details" aria-label="Promotion status">
+        <div className="terminal-detail-field">
+          <span>End-of-year status</span>
+          <strong>{report.promotion}</strong>
+        </div>
+      </section>
+      )}
+
       <section className="terminal-remarks">
         <div className="terminal-detail-field">
           <span>Class Teacher&apos;s Remarks</span>
@@ -255,6 +265,7 @@ export default function ReportsPage() {
   const [comments, setComments] = useState<CommentRecord>(EMPTY_COMMENTS);
   const [commentId, setCommentId] = useState<string | null>(null);
   const [commentAcademicYear, setCommentAcademicYear] = useState<string | null>(null);
+  const [promotion, setPromotion] = useState("");
   const [photoUrl, setPhotoUrl] = useState("");
   const [attendanceSummary, setAttendanceSummary] = useState("Not recorded for this term");
   const [savingPhoto, setSavingPhoto] = useState(false);
@@ -353,6 +364,20 @@ export default function ReportsPage() {
       if (!prev || String(record.updatedAt || record.createdAt || "") >= String(prev.updatedAt || prev.createdAt || "")) byDate.set(key, record);
     });
     const periodAttendance = [...byDate.values()];
+    let promotion = "";
+    try {
+      const historySnap = await getDocs(query(collection(db, "classHistory"), where("studentId", "==", student.id)));
+      const entry = historySnap.docs
+        .map((d) => d.data() as { year?: string; fromClass?: string; toClass?: string; outcome?: string })
+        .find((x) => x.year === academicYear);
+      if (entry) {
+        promotion = entry.outcome === "Promoted" ? "Promoted to " + entry.toClass
+          : entry.outcome === "Repeated" ? "Repeat " + entry.fromClass
+          : "Graduated - completed basic education";
+      }
+    } catch {
+      promotion = "";
+    }
     let reportAttendance = "Not recorded for this term";
     if (periodAttendance.length > 0) {
       const present = periodAttendance.filter((record) => record.status === "Present").length;
@@ -365,6 +390,7 @@ export default function ReportsPage() {
       scores: reportScores,
       comments: reportComments,
       photoUrl: student.photo || "",
+      promotion,
       attendanceSummary: formatAttendance(reportComments.daysPresent, reportComments.daysOpened, reportAttendance),
       commentId: matchingComment?.id ?? null,
       commentAcademicYear: typeof matchingComment?.data().academicYear === "string"
@@ -391,6 +417,7 @@ export default function ReportsPage() {
       setCommentId(report.commentId);
       setCommentAcademicYear(report.commentAcademicYear);
       setAttendanceSummary(report.attendanceSummary);
+      setPromotion(report.promotion || "");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load this report.");
     }
@@ -741,7 +768,16 @@ export default function ReportsPage() {
                 </label>
               </section>
 
-              <section className="terminal-remarks">
+              {promotion && (
+      <section className="terminal-report-details" aria-label="Promotion status">
+        <div className="terminal-detail-field">
+          <span>End-of-year status</span>
+          <strong>{promotion}</strong>
+        </div>
+      </section>
+      )}
+
+      <section className="terminal-remarks">
                 <label>
                   Class Teacher&apos;s Remarks
                   <select value={comments.teacherComment || ""} onChange={(event) => updateComment("teacherComment", event.target.value)} className="print:hidden">
