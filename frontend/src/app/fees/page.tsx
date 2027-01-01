@@ -114,6 +114,7 @@ export default function FeesPage() {
   const [adjustFor, setAdjustFor] = useState<FeeRow | null>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<(Payment & { balanceAfter?: number }) | null>(null);
+  const [statementFor, setStatementFor] = useState<FeeRow | null>(null);
 
   const load = useCallback(async () => {
     setError("");
@@ -190,6 +191,14 @@ export default function FeesPage() {
     { due: 0, paid: 0, balance: 0 }
   );
   const owingCount = filteredRows.filter(r => r.balance > 0).length;
+  const classSummary = CLASSES.map((className) => {
+    const classRows = filteredRows.filter((row) => row.student.class === className);
+    return {
+      className,
+      collected: classRows.reduce((sum, row) => sum + row.paid, 0),
+      outstanding: classRows.reduce((sum, row) => sum + Math.max(0, row.balance), 0),
+    };
+  }).filter((row) => row.collected > 0 || row.outstanding > 0);
 
   const exportCsv = () => {
     const header = ["Name", "Admission No", "Class", "Term fees", "Arrears", "Discount", "Total due", "Paid", "Balance", "Status", "Guardian phone"];
@@ -260,6 +269,19 @@ export default function FeesPage() {
           <SummaryCard label="Outstanding" value={cedi(totals.balance)} tone="red" />
           <SummaryCard label="Students owing" value={String(owingCount)} tone="orange" />
         </div>
+        {classSummary.length > 0 && (
+          <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {classSummary.map((summary) => (
+              <div key={summary.className} className="rounded-xl bg-white p-4 shadow">
+                <p className="font-semibold text-gray-900">{summary.className}</p>
+                <div className="mt-2 flex justify-between text-sm">
+                  <span className="text-green-700">Collected: {cedi(summary.collected)}</span>
+                  <span className="text-red-700">Outstanding: {cedi(summary.outstanding)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {tab === "overview" && (
           <div className="bg-white rounded-xl shadow p-4">
@@ -322,6 +344,7 @@ export default function FeesPage() {
                       onPay={() => setPayFor(r)}
                       onAdjust={() => setAdjustFor(r)}
                       onReceipt={p => setReceipt(p)}
+                      onStatement={() => setStatementFor(r)}
                       term={term}
                       year={year}
                     />
@@ -394,6 +417,15 @@ export default function FeesPage() {
           onClose={() => setReceipt(null)}
         />
       )}
+      {statementFor && (
+        <StatementModal
+          row={statementFor}
+          payments={payments.filter((payment) => payment.studentId === statementFor.student.id && !payment.voided)}
+          year={year}
+          term={term}
+          onClose={() => setStatementFor(null)}
+        />
+      )}
     </div>
   );
 }
@@ -418,10 +450,10 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 function FragmentRow({
-  row, open, payments, onToggle, onPay, onAdjust, onReceipt, term, year,
+  row, open, payments, onToggle, onPay, onAdjust, onReceipt, onStatement, term, year,
 }: {
   row: FeeRow; open: boolean; payments: Payment[]; onToggle: () => void; onPay: () => void;
-  onAdjust: () => void; onReceipt: (p: Payment) => void; term: string; year: string;
+  onAdjust: () => void; onReceipt: (p: Payment) => void; onStatement: () => void; term: string; year: string;
 }) {
   const s = row.student;
   const reminder = `Dear Parent/Guardian, this is a reminder from ${SCHOOL.name} that ${s.name} (${s.class}) has an outstanding fees balance of ${cedi(row.balance)} for ${term}, ${year}. Thank you. Tel: ${SCHOOL.phones.join(" / ")}`;
@@ -449,6 +481,7 @@ function FragmentRow({
         <td className="py-2 pr-2"><StatusBadge status={row.status} /></td>
         <td className="py-2 text-right whitespace-nowrap space-x-1">
           <button onClick={onPay} className="bg-green-600 text-white px-2 py-1 rounded text-xs">Pay</button>
+          <button onClick={onStatement} className="bg-indigo-50 text-indigo-800 px-2 py-1 rounded text-xs">Statement</button>
           <button onClick={onToggle} className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">{open ? "Hide" : "History"}</button>
           <button onClick={onAdjust} className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">Adjust</button>
           {row.balance > 0 && s.guardianPhone && (
@@ -910,6 +943,65 @@ function AdjustModal({
           {saving ? "Saving..." : "Save"}
         </button>
       </form>
+    </Modal>
+  );
+}
+
+function StatementModal({
+  row, payments, year, term, onClose,
+}: {
+  row: FeeRow; payments: Payment[]; year: string; term: string; onClose: () => void;
+}) {
+  const printStatement = () => {
+    document.body.classList.add("printing-receipt");
+    const done = () => {
+      document.body.classList.remove("printing-receipt");
+      window.removeEventListener("afterprint", done);
+    };
+    window.addEventListener("afterprint", done);
+    window.print();
+  };
+  return (
+    <Modal title="Student Fee Statement" onClose={onClose}>
+      <div className="receipt-print text-sm">
+        <div className="border-b-2 border-indigo-900 pb-3 mb-3 text-center">
+          <img src={SCHOOL.logo} alt="" className="mx-auto mb-1 h-16 w-16" />
+          <p className="font-bold uppercase text-indigo-950">{SCHOOL.name}</p>
+          <p className="text-xs text-gray-700">{SCHOOL.location}</p>
+          <p className="mt-2 font-semibold">FEE STATEMENT</p>
+          <p className="text-xs text-gray-700">{term}, {year}</p>
+        </div>
+        <Line label="Student" value={row.student.name} />
+        <Line label="Admission No." value={row.student.admissionNumber || "—"} />
+        <Line label="Class" value={row.student.class} />
+        <Line label="Guardian" value={row.student.guardianName || "—"} />
+        <Line label="Guardian Phone" value={row.student.guardianPhone || "—"} />
+        <div className="my-3 border-t border-b py-2">
+          <Line label="Fees due" value={cedi(row.due)} />
+          <Line label="Payments" value={cedi(row.paid)} />
+          <Line label="Balance" value={row.balance < 0 ? `${cedi(-row.balance)} credit` : cedi(row.balance)} />
+        </div>
+        <p className="mb-2 font-semibold">Payment history</p>
+        {payments.length === 0 ? (
+          <p className="text-gray-500">No payments recorded.</p>
+        ) : (
+          <table className="w-full text-xs">
+            <thead><tr className="border-b text-left"><th className="py-1">Date</th><th>Receipt</th><th className="text-right">Amount</th></tr></thead>
+            <tbody>
+              {payments.map((payment) => (
+                <tr key={payment.id} className="border-b">
+                  <td className="py-1">{payment.date}</td>
+                  <td>{payment.receiptNo}</td>
+                  <td className="text-right">{cedi(payment.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <button onClick={printStatement} className="mt-4 w-full rounded-lg bg-indigo-900 py-2 font-semibold text-white print:hidden">
+          Print / Save Statement
+        </button>
+      </div>
     </Modal>
   );
 }
