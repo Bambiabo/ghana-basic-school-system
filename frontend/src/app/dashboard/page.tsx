@@ -34,6 +34,8 @@ export default function DashboardPage() {
       </div>
 
       <div className="p-4 grid grid-cols-2 gap-4 max-w-2xl mx-auto">
+        {profile?.role !== "bursar" && (
+        <>
         <Link href="/students" className="bg-white p-6 rounded-xl shadow text-center">
           <div className="text-3xl mb-2">👨‍🎓</div>
           <p className="font-semibold">Students</p>
@@ -50,6 +52,8 @@ export default function DashboardPage() {
           <div className="text-3xl mb-2">📄</div>
           <p className="font-semibold">Reports</p>
         </Link>
+        </>
+        )}
         {canManageFees(profile) && (
         <Link href="/fees" className="bg-white p-6 rounded-xl shadow text-center col-span-2">
           <div className="text-3xl mb-2">💰</div>
