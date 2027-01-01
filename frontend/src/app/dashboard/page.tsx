@@ -1,15 +1,57 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { useAuthGuard, isAdmin, canManageFees } from "@/lib/useAuthGuard";
 import Link from "next/link";
 import { SCHOOL } from "@/lib/school";
+import { db } from "@/lib/firebase";
+import { collection, getDocs, query, where } from "firebase/firestore";
 
 export default function DashboardPage() {
   const { user, profile, ready } = useAuthGuard();
   const router = useRouter();
+  const [metrics, setMetrics] = useState({
+    enrolment: 0,
+    attendanceRate: 0,
+    feesCollected: 0,
+  });
+  const [metricsLoading, setMetricsLoading] = useState(true);
+
+  useEffect(() => {
+    if (!ready) return;
+    void (async () => {
+      try {
+        const [studentSnapshot, attendanceSnapshot, paymentSnapshot] = await Promise.all([
+          getDocs(query(collection(db, "students"), where("schoolId", "==", SCHOOL.id))),
+          getDocs(query(
+            collection(db, "attendance"),
+            where("schoolId", "==", SCHOOL.id),
+            where("academicYear", "==", SCHOOL.academicYear),
+          )),
+          getDocs(query(
+            collection(db, "payments"),
+            where("schoolId", "==", SCHOOL.id),
+            where("year", "==", SCHOOL.academicYear),
+            where("voided", "==", false),
+          )),
+        ]);
+        const activeStudents = studentSnapshot.docs.filter((studentDoc) => studentDoc.data().status !== "former");
+        const attendanceRecords = attendanceSnapshot.docs.map((attendanceDoc) => attendanceDoc.data());
+        const present = attendanceRecords.filter((record) => record.status === "Present" || record.status === "Late").length;
+        const feesCollected = paymentSnapshot.docs.reduce((sum, paymentDoc) => sum + Number(paymentDoc.data().amount || 0), 0);
+        setMetrics({
+          enrolment: activeStudents.length,
+          attendanceRate: attendanceRecords.length ? Math.round((present / attendanceRecords.length) * 100) : 0,
+          feesCollected,
+        });
+      } finally {
+        setMetricsLoading(false);
+      }
+    })();
+  }, [ready]);
 
   const handleLogout = async () => {
     await signOut(auth);
@@ -31,6 +73,21 @@ export default function DashboardPage() {
         <button onClick={handleLogout} className="bg-red-600 px-3 py-1 rounded text-sm">
           Logout
         </button>
+      </div>
+
+      <div className="mx-auto grid max-w-2xl grid-cols-3 gap-3 px-4 pt-4">
+        <div className="rounded-xl bg-white p-3 text-center shadow">
+          <p className="text-xs text-gray-500">Enrolment</p>
+          <p className="mt-1 text-lg font-bold text-indigo-900">{metricsLoading ? "—" : metrics.enrolment}</p>
+        </div>
+        <div className="rounded-xl bg-white p-3 text-center shadow">
+          <p className="text-xs text-gray-500">Attendance</p>
+          <p className="mt-1 text-lg font-bold text-green-700">{metricsLoading ? "—" : `${metrics.attendanceRate}%`}</p>
+        </div>
+        <div className="rounded-xl bg-white p-3 text-center shadow">
+          <p className="text-xs text-gray-500">Fees collected</p>
+          <p className="mt-1 text-sm font-bold text-indigo-900">{metricsLoading ? "—" : `GH₵ ${metrics.feesCollected.toLocaleString("en-GH", { maximumFractionDigits: 2 })}`}</p>
+        </div>
       </div>
 
       <div className="p-4 grid grid-cols-2 gap-4 max-w-2xl mx-auto">

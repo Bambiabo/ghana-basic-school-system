@@ -8,6 +8,7 @@ import Link from "next/link";
 import { CLASSES, SCHOOL } from "@/lib/school";
 import { registerStudent } from "@/lib/admission";
 import { writeAuditLog } from "@/lib/audit";
+import { ACADEMIC_TERMS } from "@/lib/academic";
 
 type Student = {
   id: string;
@@ -16,6 +17,10 @@ type Student = {
   class?: string;
   photo?: string;
   status?: "active" | "former";
+  gender?: string;
+  dateOfBirth?: string;
+  guardianName?: string;
+  guardianPhone?: string;
 };
 
 export default function StudentsPage() {
@@ -28,6 +33,11 @@ export default function StudentsPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [includeFormer, setIncludeFormer] = useState(false);
+  const [viewStudent, setViewStudent] = useState<Student | null>(null);
+  const [viewYear, setViewYear] = useState(SCHOOL.academicYear);
+  const [viewTerm, setViewTerm] = useState("Term 1");
+  const [viewHistory, setViewHistory] = useState<Array<Record<string, unknown>>>([]);
+  const [viewAttendance, setViewAttendance] = useState<Array<Record<string, unknown>>>([]);
   const [form, setForm] = useState({
     name: "",
     class: CLASSES[0] || "Basic 1",
@@ -95,6 +105,52 @@ export default function StudentsPage() {
     }
   };
 
+  const importCsv = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!isAdmin(profile) && !isHeadTeacher(profile)) {
+      setError("Only an admin or head teacher can import students.");
+      event.target.value = "";
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setSuccess("");
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+      if (lines.length < 2) throw new Error("The CSV file has no student rows.");
+      const headers = lines[0].split(",").map((header) => header.trim().toLowerCase());
+      const rows = lines.slice(1).slice(0, 500);
+      let imported = 0;
+      for (const line of rows) {
+        const values = line.match(/("(?:[^"]|"")*"|[^,]*)(?:,|$)/g)?.map((value) =>
+          value.replace(/,$/, "").replace(/^"|"$/g, "").replace(/""/g, '"').trim()
+        ) || [];
+        const row = Object.fromEntries(headers.map((header, index) => [header, values[index] || ""]));
+        const name = row.name;
+        const className = row.class;
+        if (!name || !CLASSES.includes(className)) continue;
+        await registerStudent({
+          name,
+          class: className,
+          gender: row.gender || "Male",
+          dateOfBirth: row.dateofbirth || row.date_of_birth || "",
+          guardianName: row.guardianname || row.guardian_name || "",
+          guardianPhone: row.guardianphone || row.guardian_phone || "",
+        });
+        imported += 1;
+      }
+      setSuccess(`${imported} student(s) imported.`);
+      await loadStudents();
+    } catch (importError) {
+      setError(importError instanceof Error ? importError.message : "Could not import students.");
+    } finally {
+      setSaving(false);
+      event.target.value = "";
+    }
+  };
+
   const deleteStudent = async (id: string) => {
     if (!isAdmin(profile) && !isHeadTeacher(profile)) return;
     if (!confirm("Are you sure you want to delete this student?")) return;
@@ -120,6 +176,28 @@ export default function StudentsPage() {
       await loadStudents();
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : "Could not update student status.");
+    }
+  };
+
+  const openView = async (student: Student) => {
+    setViewStudent(student);
+    try {
+      const [historySnapshot, attendanceSnapshot] = await Promise.all([
+        getDocs(query(
+          collection(db, "classHistory"),
+          where("schoolId", "==", SCHOOL.id),
+          where("studentId", "==", student.id),
+        )),
+        getDocs(query(
+          collection(db, "attendance"),
+          where("schoolId", "==", SCHOOL.id),
+          where("studentId", "==", student.id),
+        )),
+      ]);
+      setViewHistory(historySnapshot.docs.map((historyDoc) => ({ id: historyDoc.id, ...historyDoc.data() })));
+      setViewAttendance(attendanceSnapshot.docs.map((attendanceDoc) => ({ id: attendanceDoc.id, ...attendanceDoc.data() })));
+    } catch (viewError) {
+      setError(viewError instanceof Error ? viewError.message : "Could not load student history.");
     }
   };
 
@@ -157,12 +235,18 @@ export default function StudentsPage() {
             Include former students
           </label>
           {(isAdmin(profile) || isHeadTeacher(profile)) && (
-            <button
-              onClick={() => setShowForm(!showForm)}
-              className="bg-indigo-800 text-white px-4 py-2 rounded-lg"
-            >
-              {showForm ? "Cancel" : "+ Add Student"}
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setShowForm(!showForm)}
+                className="bg-indigo-800 text-white px-4 py-2 rounded-lg"
+              >
+                {showForm ? "Cancel" : "+ Add Student"}
+              </button>
+              <label className="cursor-pointer rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700">
+                Import CSV
+                <input type="file" accept=".csv,text/csv" onChange={(event) => void importCsv(event)} className="hidden" />
+              </label>
+            </div>
           )}
         </div>
 
@@ -208,6 +292,7 @@ export default function StudentsPage() {
                     {s.status === "former" && <p className="mt-1 text-xs font-semibold uppercase text-amber-700">Former student</p>}
                   </div>
                 </div>
+                <button onClick={() => void openView(s)} className="ml-2 text-indigo-800 text-sm">View</button>
                 {(isAdmin(profile) || isHeadTeacher(profile)) && (
                   <div className="flex gap-3">
                     <button
@@ -223,6 +308,72 @@ export default function StudentsPage() {
             ))
           )}
         </div>
+        {viewStudent && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
+            <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-xl">
+              <div className="flex items-center justify-between border-b p-4">
+                <h2 className="font-semibold text-gray-900">Student profile</h2>
+                <button onClick={() => setViewStudent(null)} className="text-xl text-gray-500" aria-label="Close">×</button>
+              </div>
+              <div className="space-y-4 p-4">
+                <div>
+                  <p className="text-lg font-bold">{viewStudent.name}</p>
+                  <p className="text-sm text-gray-600">{viewStudent.admissionNumber || "No admission number"} · {viewStudent.class}</p>
+                </div>
+                <dl className="grid grid-cols-2 gap-3 rounded-lg bg-gray-50 p-3 text-sm">
+                  <div><dt className="text-gray-500">Gender</dt><dd>{viewStudent.gender || "—"}</dd></div>
+                  <div><dt className="text-gray-500">Date of birth</dt><dd>{viewStudent.dateOfBirth || "—"}</dd></div>
+                  <div><dt className="text-gray-500">Guardian</dt><dd>{viewStudent.guardianName || "—"}</dd></div>
+                  <div><dt className="text-gray-500">Guardian phone</dt><dd>{viewStudent.guardianPhone || "—"}</dd></div>
+                </dl>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="text-sm">Academic year
+                    <input value={viewYear} onChange={(event) => setViewYear(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  </label>
+                  <label className="text-sm">Term
+                    <select value={viewTerm} onChange={(event) => setViewTerm(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
+                      {ACADEMIC_TERMS.map((academicTerm) => <option key={academicTerm}>{academicTerm}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div>
+                  <h3 className="mb-2 font-semibold">Attendance</h3>
+                  {viewAttendance.filter((record) =>
+                    record.academicYear === viewYear && record.term === viewTerm
+                  ).length === 0 ? (
+                    <p className="text-sm text-gray-500">No attendance records for this period.</p>
+                  ) : (
+                    <div className="space-y-1 text-sm">
+                      {viewAttendance
+                        .filter((record) => record.academicYear === viewYear && record.term === viewTerm)
+                        .map((record) => (
+                          <div key={String(record.id)} className="flex justify-between border-b py-1">
+                            <span>{String(record.date || "—")}</span>
+                            <strong>{String(record.status || "—")}</strong>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <h3 className="mb-2 font-semibold">Class history</h3>
+                  {viewHistory.length === 0 ? (
+                    <p className="text-sm text-gray-500">No promotion history recorded.</p>
+                  ) : (
+                    <div className="space-y-2 text-sm">
+                      {viewHistory.map((history) => (
+                        <div key={String(history.id)} className="rounded-lg bg-gray-50 p-2">
+                          <strong>{String(history.academicYear || "—")}</strong>
+                          <span className="ml-2">{String(history.fromClass || "—")} → {String(history.toClass || "—")}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         <p className="text-center text-sm text-gray-500 mt-4">
           Showing {filteredStudents.length} of {students.length} students

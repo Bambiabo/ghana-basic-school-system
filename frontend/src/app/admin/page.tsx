@@ -73,15 +73,25 @@ export default function AdminPage() {
   const downloadBackup = async () => {
     setBackingUp(true);
     try {
-      const collections = ["students", "scores", "attendance", "comments", "users"];
+      const collections = [
+        "users",
+        "students",
+        "scores",
+        "attendance",
+        "comments",
+        "feeStructures",
+        "studentFees",
+        "payments",
+        "classHistory",
+        "smsLogs",
+        "auditLogs",
+        "admissionCounters",
+        "admissionNumbers",
+      ];
       const backup: Record<string, Array<{ id: string } & Record<string, unknown>>> = {};
 
       for (const col of collections) {
-        const snapshot = await getDocs(
-          col === "users"
-            ? query(collection(db, col), where("schoolId", "==", SCHOOL.id))
-            : query(collection(db, col), where("schoolId", "==", SCHOOL.id)),
-        );
+        const snapshot = await getDocs(query(collection(db, col), where("schoolId", "==", SCHOOL.id)));
         backup[col] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       }
 
@@ -131,7 +141,7 @@ export default function AdminPage() {
         {/* Backup Button */}
         <div className="bg-white rounded-xl shadow p-4 mb-6">
           <h2 className="font-semibold text-lg mb-2">Data Backup</h2>
-          <p className="text-sm text-gray-500 mb-3">Download all students, scores, attendance and comments.</p>
+          <p className="text-sm text-gray-500 mb-3">Download school users and all academic, fee, history, communication and audit records.</p>
           <button
             onClick={downloadBackup}
             disabled={backingUp}
