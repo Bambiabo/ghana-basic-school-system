@@ -6,6 +6,7 @@ import { db } from "@/lib/firebase";
 import { collection, getDocs, updateDoc, setDoc, doc, deleteDoc } from "firebase/firestore";
 import Link from "next/link";
 import { SCHOOL, ADMIN_EMAILS } from "@/lib/school";
+import { downloadExcelBackup, downloadJsonBackup } from "@/lib/backup";
 
 export default function AdminPage() {
   const [users, setUsers] = useState<any[]>([]);
@@ -62,30 +63,19 @@ export default function AdminPage() {
     }
   };
 
-  const downloadBackup = async () => {
+  const runBackup = async (kind: "excel" | "json") => {
     setBackingUp(true);
     try {
-      const collections = ["students", "scores", "attendance", "comments", "users"];
-      const backup: any = {};
-
-      for (const col of collections) {
-        const snapshot = await getDocs(collection(db, col));
-        backup[col] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      }
-
-      const dataStr = JSON.stringify(backup, null, 2);
-      const blob = new Blob([dataStr], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `ghana-school-backup-${new Date().toISOString().split("T")[0]}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      if (kind === "excel") await downloadExcelBackup(profile?.name || profile?.email || "");
+      else await downloadJsonBackup();
     } catch (error) {
+      console.error(error);
       alert("Backup failed. Please try again.");
     }
     setBackingUp(false);
   };
+  const downloadBackup = () => runBackup("excel");
+  const downloadJson = () => runBackup("json");
 
   if (loading) return <div className="p-8 text-center">Loading...</div>;
 
@@ -119,13 +109,16 @@ export default function AdminPage() {
         {/* Backup Button */}
         <div className="bg-white rounded-xl shadow p-4 mb-6">
           <h2 className="font-semibold text-lg mb-2">Data Backup</h2>
-          <p className="text-sm text-gray-500 mb-3">Download all students, scores, attendance and comments.</p>
+          <p className="text-sm text-gray-500 mb-3">Download an Excel workbook with students (including former students), attendance, scores, comments, fees, payments and staff. Open it in Excel or Google Sheets.</p>
           <button
             onClick={downloadBackup}
             disabled={backingUp}
             className="bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50"
           >
-            {backingUp ? "Preparing Backup..." : "Download Backup"}
+            {backingUp ? "Preparing Backup..." : "Download Backup (Excel)"}
+          </button>
+          <button onClick={downloadJson} disabled={backingUp} className="ml-3 text-xs text-gray-500 underline disabled:opacity-50">
+            Technical copy (JSON, for developers)
           </button>
         </div>
 
