@@ -290,11 +290,28 @@ export default function ReportsPage() {
 
   useEffect(() => {
     if (!ready) return;
-    void loadStudents()
-      .then(setStudents)
-      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Could not load students."))
-      .finally(() => setLoading(false));
-  }, [ready, loadStudents]);
+    let active = true;
+    void (async () => {
+      try {
+        const list = await loadStudents();
+        const snap = await getDocs(query(collection(db, "scores"), where("term", "==", term)));
+        const withScores = new Set(
+          snap.docs
+            .filter((d) => {
+              const y = d.data().academicYear;
+              return y === academicYear || (includeLegacyRecords && !y);
+            })
+            .map((d) => String(d.data().studentId))
+        );
+        if (active) setStudents(list.filter((s) => withScores.has(s.id)));
+      } catch (error) {
+        if (active) setMessage(error instanceof Error ? error.message : "Could not load students.");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [ready, loadStudents, term, academicYear, includeLegacyRecords]);
 
   useEffect(() => {
     if (!printBulkAfterLoad || bulkReports.length === 0) return;
