@@ -25,7 +25,7 @@ export default function DashboardPage() {
           <img src={SCHOOL.logo} alt="" className="w-12 h-12 bg-white rounded-full" />
           <div>
           <h1 className="text-xl font-bold">{SCHOOL.name}</h1>
-          <p className="text-indigo-200 text-sm">{profile?.name || user.email}{profile?.role ? ` • ${profile.role}` : ""} [DEBUG doc={profile?.id} uid={user.uid} status={profile?.status}]</p>
+          <p className="text-indigo-200 text-sm">{profile?.name || user.email}{profile?.role ? ` • ${profile.role}` : ""}</p>
           </div>
         </div>
         <button onClick={handleLogout} className="bg-red-600 px-3 py-1 rounded text-sm">

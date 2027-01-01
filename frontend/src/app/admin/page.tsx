@@ -181,7 +181,7 @@ export default function AdminPage() {
                     <p className="text-xs text-green-700 font-semibold mt-1">Role: Admin (Designated)</p>
                   ) : (
                     <select
-                      value={u.role || "teacher"}
+                      value={(u.role || "teacher").trim().toLowerCase()}
                       onChange={e => setRole(u.id, e.target.value)}
                       className="mt-1 border rounded px-2 py-1 text-xs"
                     >
