@@ -16,10 +16,10 @@ function fail(error: string, status: number) {
 }
 
 export async function POST(request: Request) {
-  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  const projectId = process.env.FIREBASE_PROJECT_ID || "ghana-basic-school-3f56b";
   const apiKey = process.env.ARKESEL_API_KEY;
   const sender = process.env.ARKESEL_SENDER_ID;
-  if (!projectId || !apiKey || !sender) return fail("SMS is not configured on the server.", 500);
+  if (!apiKey || !sender) return fail("SMS is not configured on the server.", 500);
 
   const token = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   const uid = token ? tokenUid(token) : null;
