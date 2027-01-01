@@ -19,6 +19,11 @@ type NewStudent = {
   dateOfBirth: string;
   guardianName: string;
   guardianPhone: string;
+  admissionDate?: string;
+  nhisNumber?: string;
+  hasCondition?: string;
+  conditionDetails?: string;
+  allergies?: string;
 };
 
 function getSchoolCode() {
@@ -91,6 +96,7 @@ export async function registerStudent(student: NewStudent) {
     });
     transaction.set(studentRef, {
       ...student,
+      status: "Active",
       admissionNumber,
       admissionYear: admissionYearLabel,
       admissionSequence: sequence,
