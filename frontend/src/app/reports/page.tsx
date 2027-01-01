@@ -265,7 +265,7 @@ export default function ReportsPage() {
   const [bulkReports, setBulkReports] = useState<ReportCardData[]>([]);
   const [printBulkAfterLoad, setPrintBulkAfterLoad] = useState(false);
 
-  const { ready } = useAuthGuard();
+  const { ready } = useAuthGuard({ requireAcademics: true });
 
   const loadStudents = useCallback(async () => {
     const snapshot = await getDocs(

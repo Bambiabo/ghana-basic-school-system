@@ -29,7 +29,7 @@ export default function AttendancePage() {
   const [alreadySaved, setAlreadySaved] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  const { ready } = useAuthGuard();
+  const { ready } = useAuthGuard({ requireAcademics: true });
 
   useEffect(() => {
     const t = todayStr();

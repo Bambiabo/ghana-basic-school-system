@@ -84,6 +84,12 @@ export function isAdmin(profile: UserProfile | null) {
   return isApproved(profile) && normalizedRole(profile) === "admin";
 }
 
+/** Admins and teachers can use students, scores, attendance and reports. */
+export function canUseAcademics(profile: UserProfile | null) {
+  const role = normalizedRole(profile);
+  return isAdmin(profile) || (isApproved(profile) && (role === "admin" || role === "teacher"));
+}
+
 /** Admins and bursars can manage school fees. */
 export function canManageFees(profile: UserProfile | null) {
   const role = normalizedRole(profile);
@@ -94,8 +100,8 @@ export function canManageFees(profile: UserProfile | null) {
  * Guards a page: only signed-in, admin-approved users may stay.
  * Pass { requireAdmin: true } for admin-only pages, { requireFees: true } for fees pages.
  */
-export function useAuthGuard(options: { requireAdmin?: boolean; requireFees?: boolean } = {}) {
-  const { requireAdmin = false, requireFees = false } = options;
+export function useAuthGuard(options: { requireAdmin?: boolean; requireFees?: boolean; requireAcademics?: boolean } = {}) {
+  const { requireAdmin = false, requireFees = false, requireAcademics = false } = options;
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -113,7 +119,7 @@ export function useAuthGuard(options: { requireAdmin?: boolean; requireFees?: bo
         router.replace("/login?status=pending");
         return;
       }
-      if ((requireAdmin && !isAdmin(p)) || (requireFees && !canManageFees(p))) {
+      if ((requireAdmin && !isAdmin(p)) || (requireFees && !canManageFees(p)) || (requireAcademics && !canUseAcademics(p))) {
         router.replace("/dashboard");
         return;
       }
@@ -122,7 +128,7 @@ export function useAuthGuard(options: { requireAdmin?: boolean; requireFees?: bo
       setReady(true);
     });
     return () => unsubscribe();
-  }, [router, requireAdmin, requireFees]);
+  }, [router, requireAdmin, requireFees, requireAcademics]);
 
   return { user, profile, ready };
 }

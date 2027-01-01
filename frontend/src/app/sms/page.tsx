@@ -68,7 +68,7 @@ const TEMPLATES = [
 ];
 
 export default function SmsPage() {
-  const { user, profile, ready } = useAuthGuard();
+  const { user, profile, ready } = useAuthGuard({ requireAdmin: true });
   const admin = isAdmin(profile);
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [logs, setLogs] = useState<LogRow[]>([]);

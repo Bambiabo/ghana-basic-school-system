@@ -189,7 +189,7 @@ export default function StudentsPage() {
   const [exitSaving, setExitSaving] = useState(false);
   const [exitError, setExitError] = useState("");
 
-  const { ready, profile } = useAuthGuard();
+  const { ready, profile } = useAuthGuard({ requireAcademics: true });
 
   const loadStudents = useCallback(async () => {
     const snapshot = await getDocs(collection(db, "students"));

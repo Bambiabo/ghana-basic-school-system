@@ -37,7 +37,7 @@ export default function ScoresPage() {
   const [message, setMessage] = useState("");
 
   const availableSubjects = getSubjectsForClass(selectedClass);
-  const { ready } = useAuthGuard();
+  const { ready } = useAuthGuard({ requireAcademics: true });
 
   const loadStudents = useCallback(async () => {
     const studentQuery = query(collection(db, "students"), where("class", "==", selectedClass));
