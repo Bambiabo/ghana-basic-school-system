@@ -51,7 +51,7 @@ export async function POST(request: Request) {
   const res = await fetch(SMS_URL, {
     method: "POST",
     headers: { "api-key": apiKey, "Content-Type": "application/json" },
-    body: JSON.stringify({ sender, message, recipients, sandbox }),
+    body: JSON.stringify({ sender, message, recipients: recipients.map((r) => r.slice(1)), sandbox }),
     cache: "no-store",
   });
   const result = await res.json().catch(() => null);

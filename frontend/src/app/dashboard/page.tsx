@@ -57,6 +57,12 @@ export default function DashboardPage() {
         </Link>
         )}
         {isAdmin(profile) && (
+        <Link href="/sms" className="bg-white p-6 rounded-xl shadow text-center col-span-2">
+          <div className="text-3xl mb-2">💬</div>
+          <p className="font-semibold">Bulk SMS</p>
+        </Link>
+        )}
+        {isAdmin(profile) && (
         <Link href="/admin" className="bg-white p-6 rounded-xl shadow text-center col-span-2">
           <div className="text-3xl mb-2">⚙️</div>
           <p className="font-semibold">Admin Panel</p>
