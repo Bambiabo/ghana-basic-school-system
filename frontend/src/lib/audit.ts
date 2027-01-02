@@ -1,4 +1,4 @@
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import { addDoc, collection, doc, serverTimestamp, type WriteBatch } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { SCHOOL } from "@/lib/school";
 
@@ -12,15 +12,17 @@ export type AuditEntity =
   | "promotion"
   | "classHistory";
 
-export async function writeAuditLog(input: {
+type AuditLogInput = {
   actorUid: string;
   actorName?: string;
   action: string;
   entity: AuditEntity;
   entityId: string;
   changes?: Record<string, unknown>;
-}) {
-  await addDoc(collection(db, "auditLogs"), {
+};
+
+function auditLogData(input: AuditLogInput) {
+  return {
     schoolId: SCHOOL.id,
     actorUid: input.actorUid,
     ...(input.actorName ? { actorName: input.actorName } : {}),
@@ -29,5 +31,13 @@ export async function writeAuditLog(input: {
     entityId: input.entityId,
     ...(input.changes ? { changes: input.changes } : {}),
     createdAt: serverTimestamp(),
-  });
+  };
+}
+
+export async function writeAuditLog(input: AuditLogInput) {
+  await addDoc(collection(db, "auditLogs"), auditLogData(input));
+}
+
+export function addAuditLogToBatch(batch: WriteBatch, input: AuditLogInput) {
+  batch.set(doc(collection(db, "auditLogs")), auditLogData(input));
 }

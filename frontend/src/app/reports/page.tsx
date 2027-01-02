@@ -14,7 +14,7 @@ import {
   type AssessmentValues,
 } from "@/lib/assessment";
 import { ACADEMIC_TERMS, academicTermQueryValues, isAcademicYear, normalizeAcademicTerm, normalizeAcademicYear } from "@/lib/academic";
-import { writeAuditLog } from "@/lib/audit";
+import { addAuditLogToBatch, writeAuditLog } from "@/lib/audit";
 
 const TEACHER_REMARKS = [
   "Excellent performance. Keep it up.",
@@ -50,6 +50,7 @@ type Student = {
   gender?: string;
   photo?: string;
   status?: "active" | "former";
+  historical?: boolean;
 };
 
 type ReportScore = AssessmentValues & { id: string; subject: string };
@@ -142,6 +143,7 @@ export default function ReportsPage() {
       .map((studentDoc) => ({
         id: studentDoc.id,
         ...(studentDoc.data() as Omit<Student, "id">),
+        historical: false,
       }));
     const historySnapshot = await getDocs(
       query(
@@ -161,11 +163,11 @@ export default function ReportsPage() {
       if (!studentSnapshot.exists()) return null;
       const student = studentSnapshot.data();
       if (!includeFormerStudents && student.status === "former") return null;
-      return { id: studentSnapshot.id, ...(student as Omit<Student, "id">), class: effectiveSelectedClass };
+      return { id: studentSnapshot.id, ...(student as Omit<Student, "id">), class: effectiveSelectedClass, historical: true };
       }));
     const byId = new Map(current.map((student) => [student.id, student]));
     for (const student of historical) {
-      if (student) byId.set(student.id, student);
+      if (student && !byId.has(student.id)) byId.set(student.id, student);
     }
     const scoreSnapshot = await getDocs(query(
       collection(db, "scores"),
@@ -220,6 +222,7 @@ export default function ReportsPage() {
   }, [ready, loadStudents, rosterRevision]);
 
   const reportStudents = students.filter((student) => scoreStudentIds.has(student.id));
+  const promotionStudents = students.filter((student) => !student.historical && student.status !== "former");
 
   useEffect(() => {
     if (!printBulkAfterLoad || bulkReports.length === 0) return;
@@ -513,7 +516,11 @@ export default function ReportsPage() {
   }
 
   function openPromotionPreview() {
-    const next = Object.fromEntries(students.map((student) => [
+    if (normalizeAcademicTerm(term) !== "Term 3") {
+      setMessage("Year-end promotion decisions can only be previewed for Term 3.");
+      return;
+    }
+    const next = Object.fromEntries(promotionStudents.map((student) => [
       student.id,
       getNextClass(student.class) ? "promote" : "graduate",
     ])) as Record<string, "promote" | "repeat" | "graduate">;
@@ -540,10 +547,14 @@ export default function ReportsPage() {
       setMessage("You can only manage promotions for your permitted class.");
       return;
     }
+    if (promotionStudents.length === 0) {
+      setMessage("There are no active students in this class to process.");
+      return;
+    }
     setSavingPromotions(true);
     setMessage("");
     try {
-      const commentMatches = await Promise.all(students.map((student) =>
+      const commentMatches = await Promise.all(promotionStudents.map((student) =>
         getDocs(query(
           collection(db, "comments"),
           where("schoolId", "==", SCHOOL.id),
@@ -554,8 +565,8 @@ export default function ReportsPage() {
       let batch = writeBatch(db);
       let batchSize = 0;
       const commitChunks: Promise<void>[] = [];
-      for (let studentIndex = 0; studentIndex < students.length; studentIndex += 1) {
-        const student = students[studentIndex];
+      for (let studentIndex = 0; studentIndex < promotionStudents.length; studentIndex += 1) {
+        const student = promotionStudents[studentIndex];
         const decision = promotionDecisions[student.id] || "promote";
         const nextClass = decision === "repeat"
           ? student.class
@@ -606,12 +617,7 @@ export default function ReportsPage() {
           });
         }
         batchSize += 1;
-        if (batchSize >= 450) {
-          commitChunks.push(batch.commit());
-          batch = writeBatch(db);
-          batchSize = 0;
-        }
-        await writeAuditLog({
+        addAuditLogToBatch(batch, {
           actorUid: profile!.uid,
           actorName: profile?.name || profile?.email,
           action: "promotion.saved",
@@ -619,11 +625,17 @@ export default function ReportsPage() {
           entityId: `${student.id}-${canonicalYear}`,
           changes: { studentId: student.id, studentName: student.name, fromClass: student.class, toClass, status: decision, academicYear: canonicalYear },
         });
+        batchSize += 1;
+        if (batchSize >= 450) {
+          commitChunks.push(batch.commit());
+          batch = writeBatch(db);
+          batchSize = 0;
+        }
       }
       if (batchSize > 0) commitChunks.push(batch.commit());
       await Promise.all(commitChunks);
       setShowPromotionPreview(false);
-      setMessage(`Year-end decisions saved for ${students.length} student(s).`);
+      setMessage(`Year-end decisions saved for ${promotionStudents.length} student(s).`);
       setLoading(true);
       setRosterRevision((revision) => revision + 1);
     } catch (error) {
@@ -749,7 +761,7 @@ export default function ReportsPage() {
               {(isAdmin(profile) || isHeadTeacher(profile)) && (
                 <button
                   onClick={openPromotionPreview}
-                  disabled={loading || students.length === 0}
+                  disabled={loading || promotionStudents.length === 0 || normalizeAcademicTerm(term) !== "Term 3"}
                   className="rounded-lg border border-indigo-900 px-4 py-2 text-sm font-semibold text-indigo-900"
                 >
                   Preview year-end promotion
@@ -766,7 +778,7 @@ export default function ReportsPage() {
                   <button onClick={() => setShowPromotionPreview(false)} className="text-sm font-semibold text-gray-600">Close</button>
                 </div>
                 <div className="space-y-2">
-                  {students.map((student) => (
+                  {promotionStudents.map((student) => (
                     <div key={student.id} className="grid gap-2 border-t py-3 sm:grid-cols-[1fr_180px] sm:items-center">
                       <div>
                         <strong className="block text-sm">{student.name}</strong>
@@ -797,7 +809,7 @@ export default function ReportsPage() {
                 </div>
                 <button
                   onClick={() => void savePromotions()}
-                  disabled={savingPromotions || students.length === 0}
+                  disabled={savingPromotions || promotionStudents.length === 0}
                   className="mt-3 w-full rounded-lg bg-indigo-900 px-4 py-2 font-semibold text-white disabled:opacity-50"
                 >
                   {savingPromotions ? "Saving decisions..." : "Confirm and save decisions"}
