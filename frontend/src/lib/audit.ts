@@ -1,4 +1,4 @@
-import { addDoc, collection, doc, serverTimestamp, type WriteBatch } from "firebase/firestore";
+import { addDoc, collection, doc, serverTimestamp, type Transaction, type WriteBatch } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { SCHOOL } from "@/lib/school";
 
@@ -40,4 +40,8 @@ export async function writeAuditLog(input: AuditLogInput) {
 
 export function addAuditLogToBatch(batch: WriteBatch, input: AuditLogInput) {
   batch.set(doc(collection(db, "auditLogs")), auditLogData(input));
+}
+
+export function addAuditLogToTransaction(transaction: Transaction, input: AuditLogInput) {
+  transaction.set(doc(collection(db, "auditLogs")), auditLogData(input));
 }

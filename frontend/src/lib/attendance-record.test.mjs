@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attendanceDocumentId } from "./attendance-record.mjs";
+import { attendanceDocumentId, isValidCalendarDate } from "./attendance-record.mjs";
 
 test("uses one stable document ID for each student and school day", () => {
   assert.equal(
@@ -13,4 +13,7 @@ test("rejects invalid attendance document ID parts and dates", () => {
   assert.throws(() => attendanceDocumentId("school/id", "student-1", "2026-12-29"));
   assert.throws(() => attendanceDocumentId("school", "student/1", "2026-12-29"));
   assert.throws(() => attendanceDocumentId("school", "student-1", "2026-02-30"));
+  assert.equal(isValidCalendarDate("2026-02-28"), true);
+  assert.equal(isValidCalendarDate("2026-02-30"), false);
+  assert.equal(isValidCalendarDate("2026-2-8"), false);
 });

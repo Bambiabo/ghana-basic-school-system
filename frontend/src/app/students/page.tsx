@@ -1,14 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAuthGuard, isAdmin, isHeadTeacher } from "@/lib/useAuthGuard";
+import { useAuthGuard, isAdmin, isHeadTeacher, normalizedRole } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { collection, getDocs, deleteDoc, doc, query, where, updateDoc } from "firebase/firestore";
+import { collection, getDocs, doc, query, where, writeBatch } from "firebase/firestore";
 import Link from "next/link";
 import { CLASSES, SCHOOL } from "@/lib/school";
-import { registerStudent } from "@/lib/admission";
-import { writeAuditLog } from "@/lib/audit";
+import { registerStudent, type NewStudent } from "@/lib/admission";
+import { addAuditLogToBatch } from "@/lib/audit";
 import { ACADEMIC_TERMS, normalizeAcademicTerm, normalizeAcademicYear } from "@/lib/academic";
+import { normalizeStudentDetails } from "@/lib/student-validation.mjs";
 
 type Student = {
   id: string;
@@ -50,13 +51,16 @@ export default function StudentsPage() {
   const { ready, profile } = useAuthGuard();
 
   const loadStudents = useCallback(async () => {
-    const snapshot = await getDocs(query(collection(db, "students"), where("schoolId", "==", SCHOOL.id)));
-    const data = snapshot.docs
-      .map(d => ({ id: d.id, ...d.data() })) as Student[];
-    if (profile?.role === "teacher") {
-      setStudents(data.filter(student => student.class === profile.assignedClass));
+    const teacher = normalizedRole(profile) === "teacher";
+    if (teacher && !profile?.assignedClass) {
+      setStudents([]);
       return;
     }
+    const studentConstraints = [where("schoolId", "==", SCHOOL.id)];
+    if (teacher) studentConstraints.push(where("class", "==", profile!.assignedClass));
+    const snapshot = await getDocs(query(collection(db, "students"), ...studentConstraints));
+    const data = snapshot.docs
+      .map(d => ({ id: d.id, ...d.data() })) as Student[];
     setStudents(data);
   }, [profile]);
 
@@ -86,7 +90,10 @@ export default function StudentsPage() {
     setError("");
     setSuccess("");
     try {
-      const admissionNumber = await registerStudent(form);
+      const admissionNumber = await registerStudent(form, {
+        uid: profile!.uid,
+        name: profile?.name || profile?.email,
+      });
       setForm({
         name: "",
         class: CLASSES[0] || "Basic 1",
@@ -116,13 +123,16 @@ export default function StudentsPage() {
     setSaving(true);
     setError("");
     setSuccess("");
+    let imported = 0;
     try {
       const text = await file.text();
       const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
       if (lines.length < 2) throw new Error("The CSV file has no student rows.");
+      if (lines.length > 501) throw new Error("Import up to 500 students per CSV file.");
       const headers = lines[0].split(",").map((header) => header.trim().toLowerCase());
-      const rows = lines.slice(1).slice(0, 500);
-      let imported = 0;
+      const rows = lines.slice(1);
+      let skipped = 0;
+      const toImport: NewStudent[] = [];
       for (const line of rows) {
         const values = line.match(/("(?:[^"]|"")*"|[^,]*)(?:,|$)/g)?.map((value) =>
           value.replace(/,$/, "").replace(/^"|"$/g, "").replace(/""/g, '"').trim()
@@ -130,42 +140,51 @@ export default function StudentsPage() {
         const row = Object.fromEntries(headers.map((header, index) => [header, values[index] || ""]));
         const name = row.name;
         const className = row.class;
-        if (!name || !CLASSES.includes(className)) continue;
-        await registerStudent({
+        if (!name || !CLASSES.includes(className)) {
+          skipped += 1;
+          continue;
+        }
+        const candidate = {
           name,
           class: className,
           gender: row.gender || "Male",
           dateOfBirth: row.dateofbirth || row.date_of_birth || "",
           guardianName: row.guardianname || row.guardian_name || "",
           guardianPhone: row.guardianphone || row.guardian_phone || "",
+        };
+        try {
+          toImport.push(normalizeStudentDetails(candidate, CLASSES));
+        } catch {
+          skipped += 1;
+        }
+      }
+      for (const student of toImport) {
+        await registerStudent(student, {
+          uid: profile!.uid,
+          name: profile?.name || profile?.email,
         });
         imported += 1;
       }
-      setSuccess(`${imported} student(s) imported.`);
+      setSuccess(`${imported} student(s) imported.${skipped ? ` ${skipped} row(s) skipped because required fields were invalid.` : ""}`);
       await loadStudents();
     } catch (importError) {
-      setError(importError instanceof Error ? importError.message : "Could not import students.");
+      const reason = importError instanceof Error ? importError.message : "Could not import students.";
+      setError(imported > 0 ? `Import stopped after ${imported} student(s) were saved. ${reason}` : reason);
     } finally {
       setSaving(false);
       event.target.value = "";
     }
   };
 
-  const deleteStudent = async (id: string) => {
-    if (!isAdmin(profile) && !isHeadTeacher(profile)) return;
-    if (!confirm("Are you sure you want to delete this student?")) return;
-    await deleteDoc(doc(db, "students", id));
-    await loadStudents();
-  };
-
   const setFormerStatus = async (student: Student, status: "active" | "former") => {
     if (!isAdmin(profile) && !isHeadTeacher(profile)) return;
     try {
-      await updateDoc(doc(db, "students", student.id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, "students", student.id), {
         status,
         ...(status === "former" ? { formerAt: new Date().toISOString() } : { formerAt: null }),
       });
-      await writeAuditLog({
+      addAuditLogToBatch(batch, {
         actorUid: profile!.uid,
         actorName: profile?.name || profile?.email,
         action: status === "former" ? "student.marked_former" : "student.reactivated",
@@ -173,6 +192,7 @@ export default function StudentsPage() {
         entityId: student.id,
         changes: { name: student.name, status },
       });
+      await batch.commit();
       await loadStudents();
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : "Could not update student status.");
@@ -182,17 +202,21 @@ export default function StudentsPage() {
   const openView = async (student: Student) => {
     setViewStudent(student);
     try {
+      const historyConstraints = [
+        where("schoolId", "==", SCHOOL.id),
+        where("studentId", "==", student.id),
+      ];
+      const attendanceConstraints = [
+        where("schoolId", "==", SCHOOL.id),
+        where("studentId", "==", student.id),
+      ];
+      if (normalizedRole(profile) === "teacher" && profile?.assignedClass) {
+        historyConstraints.push(where("class", "==", profile.assignedClass));
+        attendanceConstraints.push(where("class", "==", profile.assignedClass));
+      }
       const [historySnapshot, attendanceSnapshot] = await Promise.all([
-        getDocs(query(
-          collection(db, "classHistory"),
-          where("schoolId", "==", SCHOOL.id),
-          where("studentId", "==", student.id),
-        )),
-        getDocs(query(
-          collection(db, "attendance"),
-          where("schoolId", "==", SCHOOL.id),
-          where("studentId", "==", student.id),
-        )),
+        getDocs(query(collection(db, "classHistory"), ...historyConstraints)),
+        getDocs(query(collection(db, "attendance"), ...attendanceConstraints)),
       ]);
       setViewHistory(historySnapshot.docs.map((historyDoc) => ({ id: historyDoc.id, ...historyDoc.data() })));
       setViewAttendance(attendanceSnapshot.docs.map((attendanceDoc) => ({ id: attendanceDoc.id, ...attendanceDoc.data() })));
@@ -301,7 +325,6 @@ export default function StudentsPage() {
                     >
                       {s.status === "former" ? "Reactivate" : "Mark former"}
                     </button>
-                    <button onClick={() => void deleteStudent(s.id)} className="text-red-600 text-sm">Delete</button>
                   </div>
                 )}
               </div>

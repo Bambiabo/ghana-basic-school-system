@@ -9,10 +9,12 @@ import {
   query,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { SCHOOL } from "@/lib/school";
+import { CLASSES, SCHOOL } from "@/lib/school";
 import { formatAdmissionNumber } from "@/lib/admission-number";
+import { normalizeStudentDetails } from "@/lib/student-validation.mjs";
+import { addAuditLogToTransaction } from "@/lib/audit";
 
-type NewStudent = {
+export type NewStudent = {
   name: string;
   class: string;
   gender: string;
@@ -29,7 +31,8 @@ function getSchoolCode() {
   return code;
 }
 
-export async function registerStudent(student: NewStudent) {
+export async function registerStudent(student: NewStudent, actor: { uid: string; name?: string }) {
+  const normalizedStudent = normalizeStudentDetails(student, CLASSES);
   const schoolCode = getSchoolCode();
   const admissionYear = new Date().getFullYear();
   const admissionYearLabel = String(admissionYear);
@@ -92,7 +95,7 @@ export async function registerStudent(student: NewStudent) {
       issuedAt: serverTimestamp(),
     });
     transaction.set(studentRef, {
-      ...student,
+      ...normalizedStudent,
       schoolId: SCHOOL.id,
       status: "active",
       admissionNumber,
@@ -100,6 +103,14 @@ export async function registerStudent(student: NewStudent) {
       admissionSequence: sequence,
       admissionNumberKey,
       createdAt: new Date().toISOString(),
+    });
+    addAuditLogToTransaction(transaction, {
+      actorUid: actor.uid,
+      actorName: actor.name,
+      action: "student.created",
+      entity: "student",
+      entityId: studentRef.id,
+      changes: { name: normalizedStudent.name, class: normalizedStudent.class, admissionNumber },
     });
 
     return admissionNumber;
