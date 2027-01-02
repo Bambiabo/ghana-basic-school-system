@@ -97,6 +97,7 @@ function getNextClass(className: string): string | null {
 export default function ReportsPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
+  const [rosterError, setRosterError] = useState("");
   const [selectedClass, setSelectedClass] = useState(CLASSES[0] || "Basic 1");
   const [academicYear, setAcademicYear] = useState(SCHOOL.academicYear);
   const [includeLegacyRecords, setIncludeLegacyRecords] = useState(false);
@@ -186,21 +187,32 @@ export default function ReportsPage() {
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      setLoading(false);
+      setRosterError("Reports are taking too long to load. Check your connection and try again.");
+    }, 15000);
     void loadStudents()
       .then(({ students: nextStudents, scoredStudentIds: nextScoredStudentIds }) => {
-        if (!cancelled) {
+        if (!cancelled && !timedOut) {
           setStudents(nextStudents);
           setScoreStudentIds(nextScoredStudentIds);
+          setRosterError("");
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not load students.");
+        if (!cancelled && !timedOut) {
+          setRosterError(error instanceof Error ? error.message : "Could not load reports.");
+        }
       })
       .finally(() => {
+        window.clearTimeout(timeout);
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(timeout);
     };
   }, [ready, loadStudents, rosterRevision]);
 
@@ -605,7 +617,7 @@ export default function ReportsPage() {
     }
   }
 
-  if (!ready || loading) return <div className="p-8 text-center">Loading reports...</div>;
+  if (!ready) return <div className="p-8 text-center">Loading reports...</div>;
 
   return (
     <main className="min-h-screen bg-gray-100 text-gray-900">
@@ -670,6 +682,22 @@ export default function ReportsPage() {
               Include former students
             </label>
             {message && <p className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800" role="alert">{message}</p>}
+            {rosterError && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800" role="alert">
+                <span>{rosterError}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRosterError("");
+                    setLoading(true);
+                    setRosterRevision((revision) => revision + 1);
+                  }}
+                  className="rounded-md border border-red-300 bg-white px-3 py-1.5 font-semibold text-red-800 hover:bg-red-100"
+                >
+                  Retry loading reports
+                </button>
+              </div>
+            )}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-4 shadow">
               <label className="flex items-center gap-2 text-sm font-semibold text-gray-800">
                 <input
@@ -785,11 +813,15 @@ export default function ReportsPage() {
                   </button>
                 </article>
               ))}
-              {reportStudents.length === 0 && (
+              {loading ? (
+                <p className="rounded-xl bg-white p-6 text-center text-gray-700" role="status">
+                  Loading students and {term} scores for {academicYear}…
+                </p>
+              ) : reportStudents.length === 0 && !rosterError ? (
                 <p className="rounded-xl bg-white p-6 text-center text-gray-700">
                   No scores are recorded for {selectedClass}, {term}, {academicYear}. Students will appear here after scores are entered for this term.
                 </p>
-              )}
+              ) : null}
             </div>
           </>
         ) : (
