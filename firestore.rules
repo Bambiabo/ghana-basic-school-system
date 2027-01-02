@@ -133,7 +133,10 @@ service cloud.firestore {
         && (canManageSchoolRecords()
         || (canReadClass(resource.data.class)
           && canReadClass(request.resource.data.class)
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['admissionNumber', 'admissionYear', 'admissionSequence', 'admissionNumberKey'])));
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'admissionNumber', 'admissionYear', 'admissionSequence', 'admissionNumberKey',
+            'class', 'status', 'schoolId'
+          ])));
       allow delete: if isAdmin() && sameSchool(resource.data);
     }
     match /admissionCounters/{counterId} {
@@ -218,7 +221,11 @@ service cloud.firestore {
         && validTerm(request.resource.data)
         && (canManageSchoolRecords()
           || (isTeacher() && assignedClass() is string
-            && assignedClass() == request.resource.data.class));
+            && assignedClass() == request.resource.data.class
+            && request.resource.data.keys().hasOnly([
+              'schoolId', 'studentId', 'studentName', 'class', 'term', 'academicYear',
+              'teacherName', 'teacherComment', 'conduct', 'attitude', 'updatedAt'
+            ])));
       allow update: if sameSchool(resource.data)
         && sameSchool(request.resource.data)
         && ('class' in request.resource.data)
@@ -227,7 +234,10 @@ service cloud.firestore {
         && (canManageSchoolRecords()
           || (isTeacher() && assignedClass() is string
             && assignedClass() == resource.data.class
-            && assignedClass() == request.resource.data.class));
+            && assignedClass() == request.resource.data.class
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'teacherName', 'teacherComment', 'conduct', 'attitude', 'updatedAt'
+            ])));
       allow delete: if canManageSchoolRecords() && sameSchool(resource.data);
     }
 

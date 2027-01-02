@@ -462,6 +462,7 @@ export default function ReportsPage() {
       return;
     }
     setSavingComments(true);
+    const teacher = normalizedRole(profile) === "teacher";
     const data = {
       schoolId: SCHOOL.id,
       studentId: selectedStudent.id,
@@ -470,14 +471,16 @@ export default function ReportsPage() {
       term,
       ...(commentId && !commentAcademicYear ? {} : { academicYear }),
       teacherName: comments.teacherName || "",
-      position: comments.position || "",
       teacherComment: comments.teacherComment || "",
-      headComment: comments.headComment || "",
       conduct: comments.conduct || "",
       attitude: comments.attitude || "",
-      reopeningDate: comments.reopeningDate || "",
-      ...(comments.promotionStatus ? { promotionStatus: comments.promotionStatus } : {}),
       updatedAt: new Date().toISOString(),
+      ...(!teacher ? {
+        position: comments.position || "",
+        headComment: comments.headComment || "",
+        reopeningDate: comments.reopeningDate || "",
+        ...(comments.promotionStatus ? { promotionStatus: comments.promotionStatus } : {}),
+      } : {}),
     };
     try {
       if (commentId) {
@@ -854,10 +857,12 @@ export default function ReportsPage() {
 
                 <div className="report-editor-card report-detail-editor">
                   <h3>Term details</h3>
-                  <label>
-                    Class position
-                    <input value={comments.position || ""} onChange={(event) => updateComment("position", event.target.value)} placeholder="e.g. 3rd out of 32" />
-                  </label>
+                  {(isAdmin(profile) || isHeadTeacher(profile)) && (
+                    <label>
+                      Class position
+                      <input value={comments.position || ""} onChange={(event) => updateComment("position", event.target.value)} placeholder="e.g. 3rd out of 32" />
+                    </label>
+                  )}
                   <label>
                     Conduct
                     <input value={comments.conduct || ""} onChange={(event) => updateComment("conduct", event.target.value)} placeholder="Enter conduct" />
@@ -866,10 +871,12 @@ export default function ReportsPage() {
                     Attitude
                     <input value={comments.attitude || ""} onChange={(event) => updateComment("attitude", event.target.value)} placeholder="Enter attitude" />
                   </label>
-                  <label>
-                    Next term reopening date
-                    <input type="date" value={comments.reopeningDate || ""} onChange={(event) => updateComment("reopeningDate", event.target.value)} />
-                  </label>
+                  {(isAdmin(profile) || isHeadTeacher(profile)) && (
+                    <label>
+                      Next term reopening date
+                      <input type="date" value={comments.reopeningDate || ""} onChange={(event) => updateComment("reopeningDate", event.target.value)} />
+                    </label>
+                  )}
                   <label>
                     Class teacher&apos;s name
                     <input value={comments.teacherName || ""} onChange={(event) => updateComment("teacherName", event.target.value)} placeholder="Teacher's full name" />
@@ -886,14 +893,16 @@ export default function ReportsPage() {
                     </select>
                     <textarea value={comments.teacherComment || ""} onChange={(event) => updateComment("teacherComment", event.target.value)} placeholder="Add the class teacher's remarks" />
                   </label>
-                  <label>
-                    Headteacher&apos;s Remarks
-                    <select value={comments.headComment || ""} onChange={(event) => updateComment("headComment", event.target.value)}>
-                      <option value="">Select a standard remark (optional)</option>
-                      {HEAD_REMARKS.map((remark) => <option key={remark}>{remark}</option>)}
-                    </select>
-                    <textarea value={comments.headComment || ""} onChange={(event) => updateComment("headComment", event.target.value)} placeholder="Add the headteacher's remarks" />
-                  </label>
+                  {(isAdmin(profile) || isHeadTeacher(profile)) && (
+                    <label>
+                      Headteacher&apos;s Remarks
+                      <select value={comments.headComment || ""} onChange={(event) => updateComment("headComment", event.target.value)}>
+                        <option value="">Select a standard remark (optional)</option>
+                        {HEAD_REMARKS.map((remark) => <option key={remark}>{remark}</option>)}
+                      </select>
+                      <textarea value={comments.headComment || ""} onChange={(event) => updateComment("headComment", event.target.value)} placeholder="Add the headteacher's remarks" />
+                    </label>
+                  )}
                 </div>
               </div>
               <div className="report-editor-actions">

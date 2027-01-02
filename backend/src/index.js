@@ -507,6 +507,12 @@ app.use("/api",(req,res,next)=>{
 });
 
 app.get("/api/me", asyncRoute(async (req, res) => {
+  const assignment = req.user.role === "Teacher"
+    ? await pool.query(
+      "SELECT class_name FROM staff_assignments WHERE school_id=$1 AND user_id=$2 AND class_name IS NOT NULL ORDER BY class_name LIMIT 1",
+      [req.schoolId, req.user.id]
+    )
+    : { rows: [] };
   res.json({
     id: req.user.id,
     name: req.user.name,
@@ -514,6 +520,7 @@ app.get("/api/me", asyncRoute(async (req, res) => {
     role: LEGACY_ROLE_MAP[req.user.role] || req.user.role,
     schoolId: req.user.school_id,
     platformAdmin: req.platform_admin || req.user.platform_admin,
+    ...(assignment.rows[0] ? { assignedClass: assignment.rows[0].class_name } : {}),
   });
 }));
 app.post("/api/logout", (req, res) => {
@@ -528,6 +535,46 @@ app.get("/api/pending-users",requireRole("School Admin","Head/Proprietor"),async
 app.get("/api/all-users",requireRole("School Admin","Head/Proprietor"),asyncRoute(async(req,res)=>{
   const result=await pool.query("SELECT id,name,email,role,status,created_at FROM users WHERE school_id=$1 ORDER BY created_at DESC",[req.schoolId]);
   res.json(result.rows);
+}));
+app.get("/api/staff-assignments",requireRole("School Admin","Head/Proprietor","Teacher"),asyncRoute(async(req,res)=>{
+  const userId=req.user.role==="Teacher"?req.user.id:Number(req.query.userId||req.user.id);
+  if (!Number.isInteger(userId)) return res.status(400).json({error:"Valid userId is required"});
+  if (userId!==req.user.id&&!canManageAcademicRecords(req.user)) return res.status(403).json({error:"You may only view your own assignments"});
+  const result=await pool.query(`
+    SELECT a.id,a.user_id AS "userId",a.class_name AS "className",a.subject
+    FROM staff_assignments a
+    JOIN users u ON u.id=a.user_id AND u.school_id=a.school_id
+    WHERE a.school_id=$1 AND a.user_id=$2 AND u.role='Teacher'
+    ORDER BY a.class_name,a.subject`,[req.schoolId,userId]);
+  res.json(result.rows);
+}));
+app.post("/api/staff-assignments",requireRole("School Admin","Head/Proprietor"),asyncRoute(async(req,res)=>{
+  const userId=Number(req.body.userId);
+  const className=requireString(req.body.className,"Class",30);
+  const subject=req.body.subject?requireString(req.body.subject,"Subject",100):null;
+  if (!Number.isInteger(userId)) return res.status(400).json({error:"Valid userId is required"});
+  const teacher=await pool.query("SELECT id FROM users WHERE id=$1 AND school_id=$2 AND role='Teacher' AND status='approved'",[userId,req.schoolId]);
+  if (!teacher.rows.length) return res.status(404).json({error:"Approved teacher not found"});
+  const existing=await pool.query(`
+    SELECT id FROM staff_assignments
+    WHERE school_id=$1 AND user_id=$2 AND class_name=$3 AND subject IS NOT DISTINCT FROM $4`,
+  [req.schoolId,userId,className,subject]);
+  if (existing.rows.length) return res.status(409).json({error:"This assignment already exists"});
+  const result=await pool.query(`
+    INSERT INTO staff_assignments (school_id,user_id,class_name,subject)
+    VALUES ($1,$2,$3,$4)
+    RETURNING id,user_id AS "userId",class_name AS "className",subject`,
+  [req.schoolId,userId,className,subject]);
+  await audit({schoolId:req.schoolId,actorId:req.user.id,action:"staff.assignment_created",entityType:"staff_assignment",entityId:result.rows[0].id,metadata:{userId,className,subject}});
+  res.status(201).json(result.rows[0]);
+}));
+app.delete("/api/staff-assignments/:id",requireRole("School Admin","Head/Proprietor"),asyncRoute(async(req,res)=>{
+  const assignmentId=Number(req.params.id);
+  if (!Number.isInteger(assignmentId)) return res.status(400).json({error:"Valid assignmentId is required"});
+  const result=await pool.query("DELETE FROM staff_assignments WHERE id=$1 AND school_id=$2 RETURNING id,user_id,class_name,subject",[assignmentId,req.schoolId]);
+  if (!result.rows.length) return res.status(404).json({error:"Assignment not found"});
+  await audit({schoolId:req.schoolId,actorId:req.user.id,action:"staff.assignment_deleted",entityType:"staff_assignment",entityId:assignmentId,metadata:result.rows[0]});
+  res.status(204).send();
 }));
 app.post("/api/approve-user",requireRole("School Admin","Head/Proprietor"),asyncRoute(async(req,res)=>{
   const userId=Number(req.body.userId);
@@ -608,6 +655,22 @@ async function enforcePlanLimit(schoolId, type) {
   }
 }
 
+function canManageAcademicRecords(user) {
+  return ["School Admin", "Head/Proprietor"].includes(user.role);
+}
+
+async function hasClassAssignment(user, className, subject) {
+  if (canManageAcademicRecords(user)) return true;
+  if (user.role !== "Teacher") return false;
+  const result = await pool.query(`
+    SELECT 1 FROM staff_assignments
+    WHERE school_id=$1 AND user_id=$2 AND class_name=$3
+      AND ($4::text IS NULL OR subject IS NULL OR subject=$4)
+    LIMIT 1`,
+  [user.school_id, user.id, className, subject || null]);
+  return result.rows.length > 0;
+}
+
 app.get("/api/school",asyncRoute(async(req,res)=>{
   const result=await pool.query("SELECT id,name,slug,school_type,levels,region,district,contact_email,contact_phone,address,logo_url,status,plan_code,trial_ends_at,admission_prefix,academic_year,setup_progress,setup_complete FROM schools WHERE id=$1",[req.schoolId]);
   res.json(result.rows[0]||null);
@@ -638,7 +701,7 @@ app.post("/api/school/setup",requireRole("School Admin","Head/Proprietor"),async
   res.json(update.rows[0]);
 }));
 
-app.get("/api/fee-structures",asyncRoute(async(req,res)=>{
+app.get("/api/fee-structures",requireRole("School Admin","Head/Proprietor","Accountant"),asyncRoute(async(req,res)=>{
   const result=await pool.query(`
     SELECT id,name,academic_year AS "academicYear",term,class,amount,active,created_at AS "createdAt"
     FROM fee_structures WHERE school_id=$1 ORDER BY created_at DESC`,[req.schoolId]);
@@ -765,6 +828,11 @@ app.get("/api/students",asyncRoute(async(req,res)=>{
   if (req.user.role==="Parent") {
     query="SELECT s.id,s.name,s.admission_no AS \"admissionNo\",s.class,s.gender,s.date_of_birth AS \"dateOfBirth\",s.guardian_name AS \"guardianName\",s.guardian_phone AS \"guardianPhone\",s.photo,s.created_at AS \"createdAt\" FROM students s JOIN parent_student_links p ON p.school_id=s.school_id AND p.student_id=s.id WHERE s.school_id=$1 AND p.parent_user_id=$2";
     params.push(req.user.id);
+  } else if (req.user.role==="Teacher") {
+    query=`SELECT DISTINCT s.id,s.name,s.admission_no AS "admissionNo",s.class,s.gender,s.date_of_birth AS "dateOfBirth",s.guardian_name AS "guardianName",s.guardian_phone AS "guardianPhone",s.photo,s.created_at AS "createdAt"
+      FROM students s JOIN staff_assignments a ON a.school_id=s.school_id AND a.class_name=s.class
+      WHERE s.school_id=$1 AND a.user_id=$2`;
+    params.push(req.user.id);
   }
   query+=" ORDER BY name";
   const result=await pool.query(query,params);
@@ -815,11 +883,27 @@ app.delete("/api/students/:id",requireRole("School Admin","Head/Proprietor"),asy
   res.status(204).send();
 }));
 
-app.get("/api/scores",asyncRoute(async(req,res)=>{
-  const result=await pool.query(`
+app.get("/api/scores",requireRole("School Admin","Head/Proprietor","Teacher","Parent"),asyncRoute(async(req,res)=>{
+  let sql=`
     SELECT id,student_id AS "studentId",class,term,subject,class_score AS "classScore",exam_score AS "examScore",
       (COALESCE(class_score,0)+COALESCE(exam_score,0)) AS "totalScore",legacy_assessment AS "legacyAssessment"
-    FROM scores WHERE school_id=$1`,[req.schoolId]);
+    FROM scores WHERE school_id=$1`;
+  const params=[req.schoolId];
+  if (req.user.role==="Teacher") {
+    sql+=` AND EXISTS (
+      SELECT 1 FROM staff_assignments a
+      WHERE a.school_id=scores.school_id AND a.user_id=$2 AND a.class_name=scores.class
+        AND (a.subject IS NULL OR a.subject=scores.subject)
+    )`;
+    params.push(req.user.id);
+  } else if (req.user.role==="Parent") {
+    sql+=` AND EXISTS (
+      SELECT 1 FROM parent_student_links p
+      WHERE p.school_id=scores.school_id AND p.parent_user_id=$2 AND p.student_id=scores.student_id
+    )`;
+    params.push(req.user.id);
+  }
+  const result=await pool.query(sql,params);
   res.json(result.rows);
 }));
 
@@ -832,26 +916,46 @@ app.post("/api/scores",requireRole("School Admin","Head/Proprietor","Teacher"),a
     if (!validateAssessment(classScore,examScore)) return res.status(400).json({error:"Class Score must be 0-30 and Examination Score must be 0-70"});
     const studentId=Number(score.studentId);
     if (!Number.isInteger(studentId)) return res.status(400).json({error:"Valid studentId is required"});
-    const student=await pool.query("SELECT id FROM students WHERE id=$1 AND school_id=$2",[studentId,req.schoolId]);
+    const className=requireString(score.class,"Class",30);
+    const subject=requireString(score.subject,"Subject",100);
+    const student=await pool.query("SELECT id,class FROM students WHERE id=$1 AND school_id=$2",[studentId,req.schoolId]);
     if (!student.rows.length) return res.status(404).json({error:"Student not found"});
+    if (student.rows[0].class!==className) return res.status(400).json({error:"The score class must match the student's current class"});
+    if (!await hasClassAssignment(req.user,className,subject)) return res.status(403).json({error:"You are not assigned to this class and subject"});
     await pool.query(`
       INSERT INTO scores (school_id,student_id,class,term,subject,class_score,exam_score,legacy_assessment)
       VALUES ($1,$2,$3,$4,$5,$6,$7,FALSE)
       ON CONFLICT (school_id,student_id,term,subject) DO UPDATE SET class=EXCLUDED.class,class_score=EXCLUDED.class_score,exam_score=EXCLUDED.exam_score,legacy_assessment=FALSE`,
-      [req.schoolId,studentId,requireString(score.class,"Class"),requireString(score.term,"Term"),requireString(score.subject,"Subject"),classScore,examScore]);
+      [req.schoolId,studentId,className,requireString(score.term,"Term",20),subject,classScore,examScore]);
   }
   await audit({schoolId:req.schoolId,actorId:req.user.id,action:"marks.changed",entityType:"scores",metadata:{count:scores.length}});
   res.json({message:"Scores saved"});
 }));
 
-app.get("/api/attendance",asyncRoute(async(req,res)=>{
-  const result=await pool.query("SELECT * FROM attendance WHERE school_id=$1 ORDER BY date DESC",[req.schoolId]);
-  res.json(result.rows);
+app.get("/api/attendance",requireRole("School Admin","Head/Proprietor","Teacher","Parent"),asyncRoute(async(req,res)=>{
+  let sql="SELECT * FROM attendance WHERE school_id=$1";
+  const params=[req.schoolId];
+  if (req.user.role==="Teacher") {
+    sql+=" AND EXISTS (SELECT 1 FROM staff_assignments a WHERE a.school_id=attendance.school_id AND a.user_id=$2 AND a.class_name=attendance.class)";
+    params.push(req.user.id);
+  } else if (req.user.role==="Parent") {
+    sql+=" AND class IN (SELECT DISTINCT s.class FROM students s JOIN parent_student_links p ON p.school_id=s.school_id AND p.student_id=s.id WHERE s.school_id=$2 AND p.parent_user_id=$3)";
+    params.push(req.schoolId,req.user.id);
+  }
+  const result=await pool.query(`${sql} ORDER BY date DESC`,params);
+  if (req.user.role!=="Parent") return res.json(result.rows);
+  const links=await pool.query("SELECT student_id FROM parent_student_links WHERE school_id=$1 AND parent_user_id=$2",[req.schoolId,req.user.id]);
+  const studentIds=new Set(links.rows.map((row)=>String(row.student_id)));
+  res.json(result.rows.map((row)=>({
+    ...row,
+    records:Object.fromEntries(Object.entries(row.records || {}).filter(([studentId])=>studentIds.has(studentId)))
+  })));
 }));
 app.post("/api/attendance",requireRole("School Admin","Head/Proprietor","Teacher"),asyncRoute(async(req,res)=>{
   const date=requireString(req.body.date,"Date",10);
   const className=requireString(req.body.class,"Class",30);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)||typeof req.body.records!== "object"||req.body.records===null) return res.status(400).json({error:"Valid date, class and attendance records are required"});
+  if (!await hasClassAssignment(req.user,className)) return res.status(403).json({error:"You are not assigned to this class"});
   for (const status of Object.values(req.body.records)) {
     if (!["Present","Absent","Late","Excused"].includes(status)) return res.status(400).json({error:"Invalid attendance status"});
   }
@@ -863,25 +967,48 @@ app.post("/api/attendance",requireRole("School Admin","Head/Proprietor","Teacher
   res.json({message:"Attendance saved"});
 }));
 
-app.get("/api/comments",asyncRoute(async(req,res)=>{
+app.get("/api/comments",requireRole("School Admin","Head/Proprietor","Teacher","Parent"),asyncRoute(async(req,res)=>{
   const {studentId,term}=req.query;
   if (!studentId||!term) return res.status(400).json({error:"studentId and term are required"});
-  const result=await pool.query("SELECT * FROM comments WHERE school_id=$1 AND student_id=$2 AND term=$3",[req.schoolId,Number(studentId),String(term)]);
+  const id=Number(studentId);
+  if (!Number.isInteger(id)) return res.status(400).json({error:"Valid studentId is required"});
+  let sql="SELECT c.* FROM comments c JOIN students s ON s.school_id=c.school_id AND s.id=c.student_id WHERE c.school_id=$1 AND c.student_id=$2 AND c.term=$3";
+  const params=[req.schoolId,id,String(term)];
+  if (req.user.role==="Teacher") {
+    sql+=" AND EXISTS (SELECT 1 FROM staff_assignments a WHERE a.school_id=s.school_id AND a.user_id=$4 AND a.class_name=s.class)";
+    params.push(req.user.id);
+  } else if (req.user.role==="Parent") {
+    sql+=" AND EXISTS (SELECT 1 FROM parent_student_links p WHERE p.school_id=s.school_id AND p.parent_user_id=$4 AND p.student_id=s.id)";
+    params.push(req.user.id);
+  }
+  const result=await pool.query(sql,params);
   res.json(result.rows[0]||null);
 }));
 app.post("/api/comments",requireRole("School Admin","Head/Proprietor","Teacher"),asyncRoute(async(req,res)=>{
   const studentId=Number(req.body.studentId);
   const term=requireString(req.body.term,"Term",20);
   if (!Number.isInteger(studentId)) return res.status(400).json({error:"Valid studentId is required"});
-  const student=await pool.query("SELECT id FROM students WHERE school_id=$1 AND id=$2",[req.schoolId,studentId]);
+  const student=await pool.query("SELECT id,class FROM students WHERE school_id=$1 AND id=$2",[req.schoolId,studentId]);
   if (!student.rows.length) return res.status(404).json({error:"Student not found"});
-  await pool.query(`
-    INSERT INTO comments (school_id,student_id,term,teacher_comment,head_comment,attendance,conduct,attitude,reopening_date)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-    ON CONFLICT (school_id,student_id,term) DO UPDATE SET teacher_comment=EXCLUDED.teacher_comment,head_comment=EXCLUDED.head_comment,
-      attendance=EXCLUDED.attendance,conduct=EXCLUDED.conduct,attitude=EXCLUDED.attitude,reopening_date=EXCLUDED.reopening_date,updated_at=NOW()`,
-    [req.schoolId,studentId,term,String(req.body.teacherComment||"").slice(0,1000),String(req.body.headComment||"").slice(0,1000),
-     String(req.body.attendance||"").slice(0,100),String(req.body.conduct||"").slice(0,100),String(req.body.attitude||"").slice(0,100),String(req.body.reopeningDate||"").slice(0,20)]);
+  if (!await hasClassAssignment(req.user,student.rows[0].class)) return res.status(403).json({error:"You are not assigned to this class"});
+  if (req.user.role==="Teacher") {
+    await pool.query(`
+      INSERT INTO comments (school_id,student_id,term,teacher_comment,conduct,attitude)
+      VALUES ($1,$2,$3,$4,$5,$6)
+      ON CONFLICT (school_id,student_id,term) DO UPDATE SET teacher_comment=EXCLUDED.teacher_comment,
+        conduct=EXCLUDED.conduct,attitude=EXCLUDED.attitude,updated_at=NOW()`,
+    [req.schoolId,studentId,term,String(req.body.teacherComment||"").slice(0,1000),
+      String(req.body.conduct||"").slice(0,100),String(req.body.attitude||"").slice(0,100)]);
+  } else {
+    await pool.query(`
+      INSERT INTO comments (school_id,student_id,term,teacher_comment,head_comment,attendance,conduct,attitude,reopening_date)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      ON CONFLICT (school_id,student_id,term) DO UPDATE SET teacher_comment=EXCLUDED.teacher_comment,head_comment=EXCLUDED.head_comment,
+        attendance=EXCLUDED.attendance,conduct=EXCLUDED.conduct,attitude=EXCLUDED.attitude,reopening_date=EXCLUDED.reopening_date,updated_at=NOW()`,
+      [req.schoolId,studentId,term,String(req.body.teacherComment||"").slice(0,1000),String(req.body.headComment||"").slice(0,1000),
+       String(req.body.attendance||"").slice(0,100),String(req.body.conduct||"").slice(0,100),String(req.body.attitude||"").slice(0,100),String(req.body.reopeningDate||"").slice(0,20)]);
+  }
+  await audit({schoolId:req.schoolId,actorId:req.user.id,action:"report.comments_changed",entityType:"comment",entityId:`${studentId}:${term}`});
   res.json({message:"Comments saved"});
 }));
 
