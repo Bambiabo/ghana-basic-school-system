@@ -3,20 +3,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  addDoc,
   collection,
   doc,
   getDocs,
   query,
-  setDoc,
-  updateDoc,
+  writeBatch,
   where,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import { SCHOOL, CLASSES } from "@/lib/school";
-import { writeAuditLog } from "@/lib/audit";
+import { addAuditLogToBatch } from "@/lib/audit";
 import { ACADEMIC_TERMS, academicTermQueryValues, normalizeAcademicTerm, normalizeAcademicYear } from "@/lib/academic";
+import { isValidPaymentDate, normalizeGhsAmount, normalizePositiveGhsAmount } from "@/lib/fee-integrity.mjs";
 
 const METHODS = ["Cash", "Mobile Money", "Bank Deposit", "Cheque"];
 
@@ -72,7 +71,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 function makeReceiptNo() {
   const d = new Date();
   const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
-  const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
+  const randomBytes = crypto.getRandomValues(new Uint8Array(8));
+  const rand = Array.from(randomBytes, (byte) => byte.toString(16).padStart(2, "0")).join("").toUpperCase();
   return `VEC-${stamp}-${rand}`;
 }
 
@@ -372,6 +372,7 @@ export default function FeesPage() {
 
         {tab === "structure" && (
           <FeeStructureEditor
+            key={`${year}-${term}`}
             year={year}
             term={term}
             structures={structureByClass}
@@ -565,36 +566,52 @@ function FeeStructureEditor({
   const total = items.reduce((t, i) => t + (Number(i.amount) || 0), 0);
 
   const save = async () => {
-    const clean = items
-      .map(i => ({ name: i.name.trim(), amount: Math.round((Number(i.amount) || 0) * 100) / 100 }))
-      .filter(i => i.name && i.amount >= 0);
+    const namedItems = items.filter((item) => item.name.trim());
+    const clean = namedItems.map((item) => ({
+      name: item.name.trim(),
+      amount: normalizeGhsAmount(item.amount),
+    }));
     if (clean.length === 0) {
       setMessage("Add at least one fee item.");
+      return;
+    }
+    const validItems: FeeItem[] = [];
+    for (const item of clean) {
+      if (item.amount === null) {
+        setMessage("Fee amounts must be finite, non-negative values.");
+        return;
+      }
+      validItems.push({ name: item.name, amount: item.amount });
+    }
+    const totalClean = normalizeGhsAmount(validItems.reduce((t, i) => t + i.amount, 0));
+    if (totalClean === null) {
+      setMessage("The total fee amount is too large.");
       return;
     }
     setSaving(true);
     try {
       const targets = applyAll ? CLASSES : [cls];
-      const totalClean = clean.reduce((t, i) => t + i.amount, 0);
+      const batch = writeBatch(db);
       for (const c of targets) {
         const id = `${year.replace("/", "-")}_${term.replace(" ", "")}_${c.replace(" ", "")}`;
-        await setDoc(doc(db, "feeStructures", id), {
-          schoolId: SCHOOL.id, year, term, class: c, items: clean, total: totalClean, updatedAt: new Date().toISOString(),
+        batch.set(doc(db, "feeStructures", id), {
+          schoolId: SCHOOL.id, year, term, class: c, items: validItems, total: totalClean, updatedAt: new Date().toISOString(),
         });
-        await writeAuditLog({
+        addAuditLogToBatch(batch, {
           actorUid,
           actorName,
           action: "fee_structure.saved",
           entity: "fee_structure",
           entityId: id,
-          changes: { year, term, class: c, items: clean, total: totalClean },
+          changes: { year, term, class: c, items: validItems, total: totalClean },
         });
       }
+      await batch.commit();
       await onSaved();
       setMessage(applyAll ? "Saved for all classes." : `Saved for ${cls}.`);
-    } catch (e) {
-      console.error(e);
-      setMessage("Could not save. Only the admin can change fees.");
+    } catch (error) {
+      console.error(error);
+      setMessage(error instanceof Error ? `Could not save fee structure: ${error.message}` : "Could not save fee structure.");
     }
     setSaving(false);
   };
@@ -689,6 +706,8 @@ function PaymentsList({
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [method, setMethod] = useState("All");
+  const [voidingId, setVoidingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
   const list = payments.filter(p =>
     (!from || p.date >= from) && (!to || p.date <= to) && (method === "All" || p.method === method)
@@ -697,20 +716,31 @@ function PaymentsList({
 
   const voidPayment = async (p: Payment) => {
     const reason = prompt(`Void receipt ${p.receiptNo} (${cedi(p.amount)})? Enter a reason:`);
-    if (!reason) return;
+    if (!reason?.trim()) return;
+    const voidReason = reason.trim();
+    if (voidReason.length > 500) {
+      setError("The void reason must be 500 characters or fewer.");
+      return;
+    }
+    setVoidingId(p.id);
+    setError("");
     try {
-      await updateDoc(doc(db, "payments", p.id), { voided: true, voidReason: reason, voidedAt: new Date().toISOString() });
-      await writeAuditLog({
+      const batch = writeBatch(db);
+      batch.update(doc(db, "payments", p.id), { voided: true, voidReason, voidedAt: new Date().toISOString() });
+      addAuditLogToBatch(batch, {
         actorUid,
         actorName,
         action: "payment.voided",
         entity: "payment",
         entityId: p.id,
-        changes: { receiptNo: p.receiptNo, amount: p.amount, voidReason: reason },
+        changes: { receiptNo: p.receiptNo, amount: p.amount, voidReason },
       });
+      await batch.commit();
       await onChanged();
-    } catch {
-      alert("Could not void this payment. Only the admin can void payments.");
+    } catch (error) {
+      setError(error instanceof Error ? `Could not void this payment: ${error.message}` : "Could not void this payment.");
+    } finally {
+      setVoidingId(null);
     }
   };
 
@@ -738,6 +768,7 @@ function PaymentsList({
         </div>
       </div>
 
+      {error && <p className="mb-3 rounded bg-red-50 p-2 text-sm text-red-800" role="alert">{error}</p>}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -767,7 +798,7 @@ function PaymentsList({
                   ) : (
                     <>
                       <button onClick={() => onReceipt(p)} className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">Receipt</button>
-                      {canVoid && <button onClick={() => voidPayment(p)} className="bg-red-50 text-red-700 px-2 py-1 rounded text-xs">Void</button>}
+                      {canVoid && <button onClick={() => voidPayment(p)} disabled={voidingId === p.id} className="bg-red-50 text-red-700 px-2 py-1 rounded text-xs disabled:opacity-50">{voidingId === p.id ? "Voiding..." : "Void"}</button>}
                     </>
                   )}
                 </td>
@@ -812,13 +843,17 @@ function PaymentModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const value = Math.round(parseFloat(amount) * 100) / 100;
-    if (!Number.isFinite(value) || value <= 0) {
+    const value = normalizePositiveGhsAmount(amount);
+    if (value === null) {
       setError("Enter an amount greater than zero.");
       return;
     }
     if (method !== "Cash" && !reference.trim()) {
       setError("Enter the transaction or slip reference for non-cash payments.");
+      return;
+    }
+    if (!isValidPaymentDate(date)) {
+      setError("Enter a real payment date that is not in the future.");
       return;
     }
     setSaving(true);
@@ -844,8 +879,10 @@ function PaymentModal({
         createdAt: new Date().toISOString(),
         voided: false,
       };
-      const ref = await addDoc(collection(db, "payments"), data);
-      await writeAuditLog({
+      const ref = doc(collection(db, "payments"));
+      const batch = writeBatch(db);
+      batch.set(ref, data);
+      addAuditLogToBatch(batch, {
         actorUid: recordedBy,
         actorName: recordedByName,
         action: "payment.recorded",
@@ -853,10 +890,11 @@ function PaymentModal({
         entityId: ref.id,
         changes: { studentId: s.id, studentName: s.name, amount: value, method, date, term, year },
       });
+      await batch.commit();
       await onSaved({ id: ref.id, ...data }, row.balance - value);
     } catch (err) {
       console.error(err);
-      setError("Could not save the payment. Check your connection and try again.");
+      setError(err instanceof Error ? `Could not save payment: ${err.message}` : "Could not save the payment. Check your connection and try again.");
       setSaving(false);
     }
   };
@@ -915,15 +953,20 @@ function AdjustModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const a = Math.max(0, Math.round((parseFloat(arrears) || 0) * 100) / 100);
-    const d = Math.max(0, Math.round((parseFloat(discount) || 0) * 100) / 100);
+    const a = normalizeGhsAmount(arrears);
+    const d = normalizeGhsAmount(discount);
+    if (a === null || d === null) {
+      setError("Arrears and discounts must be finite, non-negative amounts.");
+      return;
+    }
     setSaving(true);
     try {
       const id = `${year.replace("/", "-")}_${term.replace(" ", "")}_${s.id}`;
-      await setDoc(doc(db, "studentFees", id), {
+      const batch = writeBatch(db);
+      batch.set(doc(db, "studentFees", id), {
         schoolId: SCHOOL.id, studentId: s.id, year, term, arrears: a, discount: d, note: note.trim(), updatedAt: new Date().toISOString(),
       });
-      await writeAuditLog({
+      addAuditLogToBatch(batch, {
         actorUid,
         actorName,
         action: "student_fee.adjusted",
@@ -931,10 +974,11 @@ function AdjustModal({
         entityId: id,
         changes: { studentId: s.id, year, term, arrears: a, discount: d, note: note.trim() },
       });
+      await batch.commit();
       await onSaved();
     } catch (err) {
       console.error(err);
-      setError("Could not save. Check your connection and try again.");
+      setError(err instanceof Error ? `Could not save fee adjustment: ${err.message}` : "Could not save fee adjustment. Check your connection and try again.");
       setSaving(false);
     }
   };
