@@ -157,15 +157,17 @@ export function TerminalReportCard({
           <strong>{comments.reopeningDate || "—"}</strong>
         </div>
         <div className="terminal-detail-field">
-          <span>Year-end status</span>
+          <span>{term === "Term 3" ? "Promotion status" : "Year-end status"}</span>
           <strong>
-            {comments.promotionStatus === "graduate"
-              ? "Graduated"
-              : comments.promotionStatus === "repeat"
-                ? "Repeat"
-                : comments.promotionStatus === "promote"
-                  ? "Promoted"
-                  : "Not recorded"}
+            {term !== "Term 3"
+              ? "Determined after Term 3"
+              : comments.promotionStatus === "graduate"
+                ? "Graduated"
+                : comments.promotionStatus === "repeat"
+                  ? "Repeat / Not Promoted"
+                  : comments.promotionStatus === "promote"
+                    ? "Promoted"
+                    : "Not recorded"}
           </strong>
         </div>
       </section>

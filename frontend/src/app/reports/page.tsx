@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { canManageAcademicClass, isAdmin, isHeadTeacher, useAuthGuard } from "@/lib/useAuthGuard";
+import { canManageAcademicClass, isAdmin, isHeadTeacher, normalizedRole, useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { addDoc, collection, doc, getDoc, getDocs, query, updateDoc, where } from "firebase/firestore";
+import { addDoc, collection, doc, getDoc, getDocs, query, updateDoc, where, writeBatch } from "firebase/firestore";
 import Link from "next/link";
 import { SCHOOL, CLASSES } from "@/lib/school";
 import { TerminalReportCard } from "@/components/TerminalReportCard";
@@ -119,18 +119,22 @@ export default function ReportsPage() {
   const [showPromotionPreview, setShowPromotionPreview] = useState(false);
   const [promotionDecisions, setPromotionDecisions] = useState<Record<string, "promote" | "repeat" | "graduate">>({});
   const [savingPromotions, setSavingPromotions] = useState(false);
+  const [rosterRevision, setRosterRevision] = useState(0);
 
   const { ready, profile } = useAuthGuard({ requireAcademics: true });
+  const effectiveSelectedClass = normalizedRole(profile) === "teacher" && profile?.assignedClass
+    ? profile?.assignedClass
+    : selectedClass;
 
   const loadStudents = useCallback(async () => {
-    if (!canManageAcademicClass(profile, selectedClass)) {
+    if (!canManageAcademicClass(profile, effectiveSelectedClass)) {
       return [];
     }
     const snapshot = await getDocs(
       query(
         collection(db, "students"),
         where("schoolId", "==", SCHOOL.id),
-        where("class", "==", selectedClass),
+        where("class", "==", effectiveSelectedClass),
       )
     );
     const current = snapshot.docs
@@ -144,7 +148,7 @@ export default function ReportsPage() {
         collection(db, "classHistory"),
         where("schoolId", "==", SCHOOL.id),
         where("academicYear", "==", academicYear),
-        where("fromClass", "==", selectedClass),
+        where("fromClass", "==", effectiveSelectedClass),
       )
     );
     const historical = await Promise.all(historySnapshot.docs.map(async (historyDoc) => {
@@ -154,27 +158,32 @@ export default function ReportsPage() {
       if (!studentSnapshot.exists()) return null;
       const student = studentSnapshot.data();
       if (!includeFormerStudents && student.status === "former") return null;
-      return { id: studentSnapshot.id, ...(student as Omit<Student, "id">), class: selectedClass };
+      return { id: studentSnapshot.id, ...(student as Omit<Student, "id">), class: effectiveSelectedClass };
     }));
     const byId = new Map(current.map((student) => [student.id, student]));
     for (const student of historical) {
       if (student) byId.set(student.id, student);
     }
     return [...byId.values()];
-  }, [selectedClass, includeFormerStudents, academicYear, profile]);
-
-  useEffect(() => {
-    if (!ready || !profile?.assignedClass) return;
-    if (profile.role === "teacher") setSelectedClass(profile.assignedClass);
-  }, [ready, profile]);
+  }, [effectiveSelectedClass, includeFormerStudents, academicYear, profile]);
 
   useEffect(() => {
     if (!ready) return;
+    let cancelled = false;
     void loadStudents()
-      .then(setStudents)
-      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Could not load students."))
-      .finally(() => setLoading(false));
-  }, [ready, loadStudents]);
+      .then((nextStudents) => {
+        if (!cancelled) setStudents(nextStudents);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not load students.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, loadStudents, rosterRevision]);
 
   useEffect(() => {
     if (!printBulkAfterLoad || bulkReports.length === 0) return;
@@ -247,7 +256,7 @@ export default function ReportsPage() {
       ? { ...EMPTY_COMMENTS, ...(matchingComment.data() as CommentRecord) }
       : { ...EMPTY_COMMENTS };
     const matchingHistory = historySnapshot.docs.find((historyDoc) => historyDoc.data().status);
-    if (matchingHistory) {
+    if (matchingHistory && !reportComments.promotionStatus) {
       reportComments.promotionStatus = matchingHistory.data().status as "promote" | "repeat" | "graduate";
     }
     if (!reportComments.position) {
@@ -471,10 +480,34 @@ export default function ReportsPage() {
       setMessage("Only an admin or head teacher can save year-end decisions.");
       return;
     }
+    if (term !== "Term 3") {
+      setMessage("Year-end promotion decisions can only be saved after Term 3.");
+      return;
+    }
+    if (!isAcademicYear(academicYear)) {
+      setMessage("Use a valid academic year in the format YYYY/YYYY.");
+      return;
+    }
+    if (!canManageAcademicClass(profile, effectiveSelectedClass)) {
+      setMessage("You can only manage promotions for your permitted class.");
+      return;
+    }
     setSavingPromotions(true);
     setMessage("");
     try {
-      for (const student of students) {
+      const commentMatches = await Promise.all(students.map((student) =>
+        getDocs(query(
+          collection(db, "comments"),
+          where("schoolId", "==", SCHOOL.id),
+          where("studentId", "==", student.id),
+          where("term", "==", term),
+        ))
+      ));
+      let batch = writeBatch(db);
+      let batchSize = 0;
+      const commitChunks: Promise<void>[] = [];
+      for (let studentIndex = 0; studentIndex < students.length; studentIndex += 1) {
+        const student = students[studentIndex];
         const decision = promotionDecisions[student.id] || "promote";
         const nextClass = decision === "repeat"
           ? student.class
@@ -482,12 +515,13 @@ export default function ReportsPage() {
             ? null
             : getNextClass(student.class);
         const toClass = nextClass || (decision === "repeat" ? student.class : "Graduated");
-        const update: Record<string, unknown> = {
+        const studentUpdate: Record<string, unknown> = {
           status: decision === "graduate" || (!nextClass && decision === "promote") ? "former" : "active",
         };
-        if (nextClass) update.class = nextClass;
-        await updateDoc(doc(db, "students", student.id), update);
-        await addDoc(collection(db, "classHistory"), {
+        if (nextClass) studentUpdate.class = nextClass;
+        batch.update(doc(db, "students", student.id), studentUpdate);
+        batchSize += 1;
+        batch.set(doc(db, "classHistory", `promotion-${SCHOOL.id}-${academicYear}-${student.id}`), {
           schoolId: SCHOOL.id,
           studentId: student.id,
           studentName: student.name,
@@ -500,6 +534,34 @@ export default function ReportsPage() {
           recordedBy: profile?.uid || "",
           recordedByName: profile?.name || profile?.email || "",
         });
+        batchSize += 1;
+        const existing = commentMatches[studentIndex].docs.find((commentDoc) =>
+          commentDoc.data().academicYear === academicYear
+        );
+        if (existing) {
+          batch.update(doc(db, "comments", existing.id), {
+            promotionStatus: decision,
+            academicYear,
+            updatedAt: new Date().toISOString(),
+          });
+        } else {
+          batch.set(doc(collection(db, "comments")), {
+            schoolId: SCHOOL.id,
+            studentId: student.id,
+            studentName: student.name,
+            class: student.class,
+            term,
+            academicYear,
+            promotionStatus: decision,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        batchSize += 1;
+        if (batchSize >= 450) {
+          commitChunks.push(batch.commit());
+          batch = writeBatch(db);
+          batchSize = 0;
+        }
         await writeAuditLog({
           actorUid: profile!.uid,
           actorName: profile?.name || profile?.email,
@@ -509,9 +571,12 @@ export default function ReportsPage() {
           changes: { studentId: student.id, studentName: student.name, fromClass: student.class, toClass, status: decision, academicYear },
         });
       }
+      if (batchSize > 0) commitChunks.push(batch.commit());
+      await Promise.all(commitChunks);
       setShowPromotionPreview(false);
       setMessage(`Year-end decisions saved for ${students.length} student(s).`);
-      await loadStudents().then(setStudents);
+      setLoading(true);
+      setRosterRevision((revision) => revision + 1);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save year-end decisions.");
     } finally {
@@ -535,13 +600,14 @@ export default function ReportsPage() {
               <label className="font-semibold text-sm text-gray-800">
                 Class
                 <select
-                  value={selectedClass}
+                  value={effectiveSelectedClass}
                   onChange={(event) => {
                     if (!canManageAcademicClass(profile, event.target.value)) return;
+                    setLoading(true);
                     setSelectedClass(event.target.value);
                     setSelectedStudentIds(new Set());
                   }}
-                  disabled={profile?.role === "teacher"}
+                  disabled={normalizedRole(profile) === "teacher"}
                   className="w-full border rounded-lg px-3 py-2 mt-1"
                 >
                   {CLASSES.map((className) => <option key={className}>{className}</option>)}
@@ -549,7 +615,10 @@ export default function ReportsPage() {
               </label>
               <label className="font-semibold text-sm text-gray-800">
                 Academic year
-                <input value={academicYear} onChange={(event) => setAcademicYear(event.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1" />
+                <input value={academicYear} onChange={(event) => {
+                  setLoading(true);
+                  setAcademicYear(event.target.value);
+                }} className="w-full border rounded-lg px-3 py-2 mt-1" />
               </label>
               <label className="font-semibold text-sm text-gray-800">
                 Term
@@ -592,7 +661,7 @@ export default function ReportsPage() {
               </label>
               <button
                 onClick={() => void printSelectedReports()}
-                disabled={selectedStudentIds.size === 0 || printBulkAfterLoad}
+                disabled={loading || selectedStudentIds.size === 0 || printBulkAfterLoad}
                 className="rounded-lg bg-indigo-900 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {printBulkAfterLoad
@@ -602,6 +671,7 @@ export default function ReportsPage() {
               {(isAdmin(profile) || isHeadTeacher(profile)) && (
                 <button
                   onClick={openPromotionPreview}
+                  disabled={loading || students.length === 0}
                   className="rounded-lg border border-indigo-900 px-4 py-2 text-sm font-semibold text-indigo-900"
                 >
                   Preview year-end promotion
