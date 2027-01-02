@@ -32,6 +32,9 @@ service cloud.firestore {
     function isHeadTeacher() {
       return approved() && get(profilePath()).data.role in ['head_teacher', 'head teacher', 'headmaster'];
     }
+    function isAccountant() {
+      return approved() && get(profilePath()).data.role == 'accountant';
+    }
     function isTeacher() {
       return approved() && get(profilePath()).data.role == 'teacher';
     }
@@ -46,7 +49,7 @@ service cloud.firestore {
         || (isTeacher() && assignedClass() is string && assignedClass() == className);
     }
     function canManageFees() {
-      return isAdmin() || isHeadTeacher();
+      return isAdmin() || isHeadTeacher() || isAccountant();
     }
     function sameSchool(data) {
       return approved() && data.schoolId == schoolId();

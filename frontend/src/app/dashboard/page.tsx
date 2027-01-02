@@ -3,54 +3,119 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { useAuthGuard, isAdmin, canManageFees } from "@/lib/useAuthGuard";
+import {
+  useAuthGuard,
+  isAdmin,
+  isHeadTeacher,
+  canManageFees,
+  canUseAcademics,
+} from "@/lib/useAuthGuard";
 import Link from "next/link";
 import { SCHOOL } from "@/lib/school";
 import { db } from "@/lib/firebase";
 import { collection, getDocs, query, where } from "firebase/firestore";
 
+type DashboardMetrics = {
+  enrolment: number | null;
+  attendanceRate: number | null;
+  feesCollected: number | null;
+};
+
+const emptyMetrics: DashboardMetrics = {
+  enrolment: null,
+  attendanceRate: null,
+  feesCollected: null,
+};
+
 export default function DashboardPage() {
   const { user, profile, ready } = useAuthGuard();
   const router = useRouter();
-  const [metrics, setMetrics] = useState({
-    enrolment: 0,
-    attendanceRate: 0,
-    feesCollected: 0,
-  });
+  const [metrics, setMetrics] = useState<DashboardMetrics>(emptyMetrics);
   const [metricsLoading, setMetricsLoading] = useState(true);
+  const [metricsError, setMetricsError] = useState("");
 
   useEffect(() => {
-    if (!ready) return;
-    void (async () => {
+    if (!ready || !profile) return;
+    let active = true;
+    const loadMetrics = async () => {
+      setMetrics(emptyMetrics);
+      setMetricsError("");
+      const hasAcademicMetrics = canUseAcademics(profile);
+      const hasFeeMetrics = canManageFees(profile);
+      const isTeacher = profile.role.trim().toLowerCase() === "teacher";
+      const canViewSchoolWideMetrics = isAdmin(profile) || isHeadTeacher(profile);
+
+      if (!hasAcademicMetrics && !hasFeeMetrics) {
+        setMetricsLoading(false);
+        return;
+      }
+      if (isTeacher && !profile.assignedClass) {
+        setMetricsError("Your account is not assigned to a class. Contact an administrator.");
+        setMetricsLoading(false);
+        return;
+      }
+
       try {
-        const [studentSnapshot, attendanceSnapshot, paymentSnapshot] = await Promise.all([
-          getDocs(query(collection(db, "students"), where("schoolId", "==", SCHOOL.id))),
-          getDocs(query(
-            collection(db, "attendance"),
-            where("schoolId", "==", SCHOOL.id),
-            where("academicYear", "==", SCHOOL.academicYear),
-          )),
-          getDocs(query(
+        setMetricsLoading(true);
+        const studentConstraints = [where("schoolId", "==", SCHOOL.id)];
+        const attendanceConstraints = [
+          where("schoolId", "==", SCHOOL.id),
+          where("academicYear", "==", SCHOOL.academicYear),
+        ];
+        if (!canViewSchoolWideMetrics && profile.assignedClass) {
+          studentConstraints.push(where("class", "==", profile.assignedClass));
+          attendanceConstraints.push(where("class", "==", profile.assignedClass));
+        }
+
+        const studentPromise = hasAcademicMetrics
+          ? getDocs(query(collection(db, "students"), ...studentConstraints))
+          : Promise.resolve(null);
+        const attendancePromise = hasAcademicMetrics
+          ? getDocs(query(collection(db, "attendance"), ...attendanceConstraints))
+          : Promise.resolve(null);
+        const paymentPromise = hasFeeMetrics
+          ? getDocs(query(
             collection(db, "payments"),
             where("schoolId", "==", SCHOOL.id),
             where("year", "==", SCHOOL.academicYear),
             where("voided", "==", false),
-          )),
+          ))
+          : Promise.resolve(null);
+        const [studentSnapshot, attendanceSnapshot, paymentSnapshot] = await Promise.all([
+          studentPromise,
+          attendancePromise,
+          paymentPromise,
         ]);
-        const activeStudents = studentSnapshot.docs.filter((studentDoc) => studentDoc.data().status !== "former");
-        const attendanceRecords = attendanceSnapshot.docs.map((attendanceDoc) => attendanceDoc.data());
-        const present = attendanceRecords.filter((record) => record.status === "Present" || record.status === "Late").length;
-        const feesCollected = paymentSnapshot.docs.reduce((sum, paymentDoc) => sum + Number(paymentDoc.data().amount || 0), 0);
-        setMetrics({
-          enrolment: activeStudents.length,
-          attendanceRate: attendanceRecords.length ? Math.round((present / attendanceRecords.length) * 100) : 0,
-          feesCollected,
-        });
+
+        const nextMetrics: DashboardMetrics = { ...emptyMetrics };
+        if (studentSnapshot && attendanceSnapshot) {
+          const activeStudents = studentSnapshot.docs.filter((studentDoc) => studentDoc.data().status !== "former");
+          const attendanceRecords = attendanceSnapshot.docs.map((attendanceDoc) => attendanceDoc.data());
+          const present = attendanceRecords.filter((record) => record.status === "Present" || record.status === "Late").length;
+          nextMetrics.enrolment = activeStudents.length;
+          nextMetrics.attendanceRate = attendanceRecords.length
+            ? Math.round((present / attendanceRecords.length) * 100)
+            : 0;
+        }
+        if (paymentSnapshot) {
+          nextMetrics.feesCollected = paymentSnapshot.docs.reduce(
+            (sum, paymentDoc) => sum + Number(paymentDoc.data().amount || 0),
+            0,
+          );
+        }
+        if (active) setMetrics(nextMetrics);
+      } catch (error) {
+        console.error("Dashboard metrics failed to load", error);
+        if (active) setMetricsError("Dashboard metrics could not be loaded. Please try again later.");
       } finally {
-        setMetricsLoading(false);
+        if (active) setMetricsLoading(false);
       }
-    })();
-  }, [ready]);
+    };
+    void loadMetrics();
+    return () => {
+      active = false;
+    };
+  }, [ready, profile]);
 
   const handleLogout = async () => {
     await api("/api/logout", { method: "POST" }).catch(() => undefined);
@@ -74,20 +139,41 @@ export default function DashboardPage() {
         </button>
       </div>
 
-      <div className="mx-auto grid max-w-2xl grid-cols-3 gap-3 px-4 pt-4">
-        <div className="rounded-xl bg-white p-3 text-center shadow">
-          <p className="text-xs text-gray-500">Enrolment</p>
-          <p className="mt-1 text-lg font-bold text-indigo-900">{metricsLoading ? "—" : metrics.enrolment}</p>
+      {(canUseAcademics(profile) || canManageFees(profile)) && (
+        <div className="mx-auto grid max-w-2xl grid-cols-1 gap-3 px-4 pt-4 sm:grid-cols-3">
+          {canUseAcademics(profile) && (
+            <>
+              <div className="rounded-xl bg-white p-3 text-center shadow">
+                <p className="text-xs text-gray-500">Enrolment</p>
+                <p className="mt-1 text-lg font-bold text-indigo-900">
+                  {metricsLoading ? "—" : metrics.enrolment ?? "—"}
+                </p>
+              </div>
+              <div className="rounded-xl bg-white p-3 text-center shadow">
+                <p className="text-xs text-gray-500">Attendance</p>
+                <p className="mt-1 text-lg font-bold text-green-700">
+                  {metricsLoading || metrics.attendanceRate === null ? "—" : `${metrics.attendanceRate}%`}
+                </p>
+              </div>
+            </>
+          )}
+          {canManageFees(profile) && (
+            <div className="rounded-xl bg-white p-3 text-center shadow">
+              <p className="text-xs text-gray-500">Fees collected</p>
+              <p className="mt-1 text-sm font-bold text-indigo-900">
+                {metricsLoading || metrics.feesCollected === null
+                  ? "—"
+                  : `GH₵ ${metrics.feesCollected.toLocaleString("en-GH", { maximumFractionDigits: 2 })}`}
+              </p>
+            </div>
+          )}
         </div>
-        <div className="rounded-xl bg-white p-3 text-center shadow">
-          <p className="text-xs text-gray-500">Attendance</p>
-          <p className="mt-1 text-lg font-bold text-green-700">{metricsLoading ? "—" : `${metrics.attendanceRate}%`}</p>
-        </div>
-        <div className="rounded-xl bg-white p-3 text-center shadow">
-          <p className="text-xs text-gray-500">Fees collected</p>
-          <p className="mt-1 text-sm font-bold text-indigo-900">{metricsLoading ? "—" : `GH₵ ${metrics.feesCollected.toLocaleString("en-GH", { maximumFractionDigits: 2 })}`}</p>
-        </div>
-      </div>
+      )}
+      {metricsError && (
+        <p className="mx-auto mt-3 max-w-2xl px-4 text-sm text-red-700" role="alert">
+          {metricsError}
+        </p>
+      )}
 
       <div className="p-4 grid grid-cols-2 gap-4 max-w-2xl mx-auto">
         <Link href="/students" className="bg-white p-6 rounded-xl shadow text-center">
