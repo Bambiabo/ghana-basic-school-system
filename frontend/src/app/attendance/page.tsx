@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { canManageAcademicClass, useAuthGuard } from "@/lib/useAuthGuard";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { canManageAcademicClass, normalizedRole, useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
 import { collection, doc, getDocs, query, setDoc, where } from "firebase/firestore";
 import Link from "next/link";
@@ -9,195 +9,350 @@ import { CLASSES, SCHOOL } from "@/lib/school";
 import { ACADEMIC_TERMS, isAcademicYear, isAcademicTerm } from "@/lib/academic";
 import { writeAuditLog } from "@/lib/audit";
 
+type AttendanceStatus = "Present" | "Absent" | "Late" | "Excused";
 type Student = { id: string; name: string; status?: "active" | "former" };
+
+const ATTENDANCE_STATUSES: AttendanceStatus[] = ["Present", "Absent", "Late", "Excused"];
+
+function localDateString(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 export default function AttendancePage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [selectedClass, setSelectedClass] = useState(CLASSES[0] || "Basic 1");
   const [academicYear, setAcademicYear] = useState(SCHOOL.academicYear);
   const [term, setTerm] = useState("Term 1");
-  const [attendance, setAttendance] = useState<{ [key: string]: string }>({});
+  const [today, setToday] = useState("");
+  const [selectedDate, setSelectedDate] = useState("");
+  const [attendance, setAttendance] = useState<Record<string, AttendanceStatus>>({});
+  const [message, setMessage] = useState("");
 
   const { ready, profile } = useAuthGuard({ requireAcademics: true });
+  const effectiveClass = normalizedRole(profile) === "teacher" && profile?.assignedClass
+    ? profile.assignedClass
+    : selectedClass;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const currentDate = localDateString(new Date());
+      setToday(currentDate);
+      setSelectedDate(currentDate);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const loadStudents = useCallback(async () => {
-    if (!canManageAcademicClass(profile, selectedClass)) {
-      return [];
-    }
-    const q = query(
+    if (!canManageAcademicClass(profile, effectiveClass)) return [];
+    const snapshot = await getDocs(query(
       collection(db, "students"),
       where("schoolId", "==", SCHOOL.id),
-      where("class", "==", selectedClass),
-    );
-    const snapshot = await getDocs(q);
+      where("class", "==", effectiveClass),
+    ));
     return snapshot.docs
-      .filter(d => d.data().status !== "former")
-      .map(d => ({
-      id: d.id,
-      ...(d.data() as Omit<Student, "id">),
-      }));
-  }, [selectedClass, profile]);
+      .filter((studentDoc) => studentDoc.data().status !== "former")
+      .map((studentDoc) => ({
+        id: studentDoc.id,
+        ...(studentDoc.data() as Omit<Student, "id">),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [effectiveClass, profile]);
+
+  const loadDay = useCallback(async (classStudents: Student[]) => {
+    if (!canManageAcademicClass(profile, effectiveClass) || !isAcademicYear(academicYear) || !isAcademicTerm(term)) {
+      return {};
+    }
+    const snapshot = await getDocs(query(
+      collection(db, "attendance"),
+      where("schoolId", "==", SCHOOL.id),
+      where("class", "==", effectiveClass),
+      where("date", "==", selectedDate),
+    ));
+    const classStudentIds = new Set(classStudents.map((student) => student.id));
+    const records: Record<string, AttendanceStatus> = {};
+    for (const attendanceDoc of snapshot.docs) {
+      const data = attendanceDoc.data();
+      if (data.academicYear !== academicYear || data.term !== term) continue;
+      const studentId = String(data.studentId || "");
+      if (classStudentIds.has(studentId) && ATTENDANCE_STATUSES.includes(data.status)) {
+        records[studentId] = data.status;
+      }
+    }
+    return records;
+  }, [academicYear, effectiveClass, profile, selectedDate, term]);
 
   useEffect(() => {
-    if (!ready || !profile?.assignedClass) return;
-    if (profile.role === "teacher") setSelectedClass(profile.assignedClass);
-  }, [ready, profile]);
-
-  useEffect(() => {
-    if (!ready) return;
+    if (!ready || !selectedDate) return;
     let active = true;
     void loadStudents()
-      .then((nextStudents) => {
-        if (active) setStudents(nextStudents);
+      .then(async (nextStudents) => {
+        const existingDay = await loadDay(nextStudents);
+        if (active) {
+          setStudents(nextStudents);
+          setAttendance(existingDay);
+        }
       })
       .catch((error: unknown) => {
-        if (active) alert(error instanceof Error ? error.message : "Could not load students.");
+        if (active) setMessage(error instanceof Error ? error.message : "Could not load attendance.");
       })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [ready, loadStudents]);
+  }, [ready, loadStudents, loadDay, selectedDate]);
 
-  const markAttendance = (studentId: string, status: string) => {
-    setAttendance(prev => ({ ...prev, [studentId]: status }));
-  };
+  const counts = useMemo(() => {
+    const result = { Present: 0, Absent: 0, Late: 0, Excused: 0, unmarked: 0 };
+    for (const student of students) {
+      const status = attendance[student.id];
+      if (status) result[status] += 1;
+      else result.unmarked += 1;
+    }
+    return result;
+  }, [attendance, students]);
 
-  const saveAttendance = async () => {
-    if (!canManageAcademicClass(profile, selectedClass)) {
-      alert("You can only mark attendance for your assigned class.");
+  function changeDay(update: () => void) {
+    setLoading(true);
+    setAttendance({});
+    setMessage("");
+    update();
+  }
+
+  function markAttendance(studentId: string, status: AttendanceStatus) {
+    setAttendance((current) => ({ ...current, [studentId]: status }));
+  }
+
+  function markAllPresent() {
+    setAttendance(Object.fromEntries(students.map((student) => [student.id, "Present"])));
+  }
+
+  async function saveAttendance() {
+    if (!canManageAcademicClass(profile, effectiveClass)) {
+      setMessage("You can only mark attendance for your assigned class.");
       return;
     }
     if (!isAcademicYear(academicYear)) {
-      alert("Enter a valid academic year in the format YYYY/YYYY.");
+      setMessage("Enter a valid academic year in the format YYYY/YYYY.");
       return;
     }
     if (!isAcademicTerm(term)) {
-      alert("Select Term 1, Term 2 or Term 3.");
+      setMessage("Select a valid academic term.");
       return;
     }
-    const today = new Date().toISOString().split("T")[0];
-    for (const student of students) {
-      const attendanceId = [
-        SCHOOL.id,
-        student.id,
-        academicYear.replace("/", "-"),
-        term.replace(" ", "-").toLowerCase(),
-        today,
-      ].join("_");
-      await setDoc(doc(db, "attendance", attendanceId), {
-        schoolId: SCHOOL.id,
-        studentId: student.id,
-        studentName: student.name,
-        class: selectedClass,
-        academicYear,
-        term,
-        date: today,
-        status: attendance[student.id] || "Present",
-        createdAt: new Date().toISOString()
-      });
-      await writeAuditLog({
-        actorUid: profile!.uid,
-        actorName: profile?.name || profile?.email,
-        action: "attendance.saved",
-        entity: "attendance",
-        entityId: attendanceId,
-        changes: { studentId: student.id, class: selectedClass, academicYear, term, date: today, status: attendance[student.id] || "Present" },
-      });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDate) || selectedDate > today) {
+      setMessage("Choose a valid attendance date that is not in the future.");
+      return;
     }
-    alert("Attendance saved successfully!");
-  };
+    if (students.length === 0 || counts.unmarked > 0) {
+      setMessage("Choose an attendance status for every student before saving.");
+      return;
+    }
 
-  if (loading) return <div className="p-8 text-center">Loading...</div>;
+    setSaving(true);
+    setMessage("");
+    try {
+      for (const student of students) {
+        const attendanceId = [
+          SCHOOL.id,
+          student.id,
+          academicYear.replace("/", "-"),
+          term.replace(" ", "-").toLowerCase(),
+          selectedDate,
+        ].join("_");
+        const status = attendance[student.id];
+        await setDoc(doc(db, "attendance", attendanceId), {
+          schoolId: SCHOOL.id,
+          studentId: student.id,
+          studentName: student.name,
+          class: effectiveClass,
+          academicYear,
+          term,
+          date: selectedDate,
+          status,
+          createdAt: new Date().toISOString(),
+        });
+        await writeAuditLog({
+          actorUid: profile!.uid,
+          actorName: profile?.name || profile?.email,
+          action: "attendance.saved",
+          entity: "attendance",
+          entityId: attendanceId,
+          changes: { studentId: student.id, class: effectiveClass, academicYear, term, date: selectedDate, status },
+        });
+      }
+      setMessage(`Attendance for ${selectedDate} saved successfully.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Attendance could not be saved.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!ready || loading) {
+    return <main className="min-h-screen bg-slate-50 p-8 text-center text-slate-600">Loading attendance…</main>;
+  }
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-indigo-900 text-white p-4 flex justify-between items-center">
-        <h1 className="text-xl font-bold">Attendance</h1>
-        <Link href="/dashboard" className="text-sm">← Back</Link>
-      </div>
+    <main className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="bg-indigo-950 text-white shadow-sm">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-5">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-200">School management</p>
+            <h1 className="mt-1 text-2xl font-bold">Daily attendance</h1>
+            <p className="mt-1 text-sm text-indigo-100">Record and review attendance by class and school day.</p>
+          </div>
+          <Link href="/dashboard" className="shrink-0 rounded-lg border border-indigo-300/50 px-3 py-2 text-sm font-medium hover:bg-white/10">
+            ← Dashboard
+          </Link>
+        </div>
+      </header>
 
-      <div className="p-4 max-w-2xl mx-auto">
-        <div className="bg-white p-4 rounded-xl shadow mb-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <label className="block text-sm font-medium text-gray-800">
+      <section className="mx-auto max-w-5xl space-y-5 px-4 py-6">
+        <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
+          <label className="text-sm font-semibold text-slate-700">
             Class
             <select
-              value={selectedClass}
-              onChange={(e) => {
-                if (canManageAcademicClass(profile, e.target.value)) setSelectedClass(e.target.value);
+              value={effectiveClass}
+              onChange={(event) => {
+                if (canManageAcademicClass(profile, event.target.value)) {
+                  changeDay(() => setSelectedClass(event.target.value));
+                }
               }}
-              disabled={profile?.role === "teacher"}
-              className="border rounded-lg px-3 py-2 w-full"
+              disabled={normalizedRole(profile) === "teacher"}
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-normal"
             >
-              {CLASSES.map(c => <option key={c}>{c}</option>)}
+              {CLASSES.map((className) => <option key={className}>{className}</option>)}
             </select>
           </label>
-          <label className="block text-sm font-medium text-gray-800">
+          <label className="text-sm font-semibold text-slate-700">
             Academic year
-            <input value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} className="border rounded-lg px-3 py-2 w-full" required />
+            <input
+              value={academicYear}
+              onChange={(event) => changeDay(() => setAcademicYear(event.target.value))}
+              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"
+              placeholder="2026/2027"
+            />
           </label>
-          <label className="block text-sm font-medium text-gray-800">
+          <label className="text-sm font-semibold text-slate-700">
             Term
-            <select value={term} onChange={(e) => setTerm(e.target.value)} className="border rounded-lg px-3 py-2 w-full">
+            <select
+              value={term}
+              onChange={(event) => changeDay(() => setTerm(event.target.value))}
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-normal"
+            >
               {ACADEMIC_TERMS.map((academicTerm) => <option key={academicTerm}>{academicTerm}</option>)}
             </select>
           </label>
+          <label className="text-sm font-semibold text-slate-700">
+            Attendance date
+            <input
+              type="date"
+              value={selectedDate}
+              max={today || undefined}
+              onChange={(event) => changeDay(() => setSelectedDate(event.target.value))}
+              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"
+            />
+          </label>
         </div>
 
-        {students.length === 0 ? (
-          <p className="text-center text-gray-500">No students in this class.</p>
-        ) : (
-          students.map(s => (
-            <div key={s.id} className="bg-white p-4 rounded-xl shadow mb-3 flex justify-between items-center">
-              <p className="font-medium">{s.name}</p>
-              <div className="space-x-2">
-                <button
-                  onClick={() => markAttendance(s.id, "Present")}
-                  className={`px-3 py-1 rounded text-sm ${
-                    attendance[s.id] === "Present" || !attendance[s.id]
-                      ? "bg-green-600 text-white"
-                      : "bg-gray-200"
-                  }`}
-                >
-                  Present
-                </button>
-                <button
-                  onClick={() => markAttendance(s.id, "Absent")}
-                  className={`px-3 py-1 rounded text-sm ${
-                    attendance[s.id] === "Absent" ? "bg-red-600 text-white" : "bg-gray-200"
-                  }`}
-                >
-                  Absent
-                </button>
-                <button
-                  onClick={() => markAttendance(s.id, "Late")}
-                  className={`px-3 py-1 rounded text-sm ${
-                    attendance[s.id] === "Late" ? "bg-amber-600 text-white" : "bg-gray-200"
-                  }`}
-                >
-                  Late
-                </button>
-                <button
-                  onClick={() => markAttendance(s.id, "Excused")}
-                  className={`px-3 py-1 rounded text-sm ${
-                    attendance[s.id] === "Excused" ? "bg-blue-600 text-white" : "bg-gray-200"
-                  }`}
-                >
-                  Excused
-                </button>
-              </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {([
+            ["Present", counts.Present, "text-emerald-700"],
+            ["Absent", counts.Absent, "text-rose-700"],
+            ["Late", counts.Late, "text-amber-700"],
+            ["Excused", counts.Excused, "text-blue-700"],
+            ["Not marked", counts.unmarked, "text-slate-600"],
+          ] as const).map(([label, count, color]) => (
+            <div key={label} className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+              <p className="text-xs font-medium text-slate-500">{label}</p>
+              <p className={`mt-1 text-2xl font-bold ${color}`}>{count}</p>
             </div>
-          ))
-        )}
+          ))}
+        </div>
 
-        <button
-          onClick={saveAttendance}
-          className="mt-4 w-full bg-indigo-800 text-white py-3 rounded-lg font-semibold"
-        >
-          Save Attendance
-        </button>
-      </div>
-    </div>
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4">
+            <div>
+              <h2 className="font-bold text-slate-900">{effectiveClass} register</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {selectedDate} · {term} · {students.length} student{students.length === 1 ? "" : "s"}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={markAllPresent}
+              disabled={students.length === 0}
+              className="rounded-lg border border-emerald-700 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+            >
+              Mark all present
+            </button>
+          </div>
+
+          {message && (
+            <p className="mx-4 mt-4 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900" role="status">
+              {message}
+            </p>
+          )}
+
+          {students.length === 0 ? (
+            <p className="p-8 text-center text-sm text-slate-500">No active students are enrolled in this class.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {students.map((student) => (
+                <div key={student.id} className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900">{student.name}</p>
+                    <p className="text-xs text-slate-500">Attendance status</p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:flex">
+                    {ATTENDANCE_STATUSES.map((status) => {
+                      const selected = attendance[student.id] === status;
+                      const selectedStyle: Record<AttendanceStatus, string> = {
+                        Present: "border-emerald-700 bg-emerald-700 text-white",
+                        Absent: "border-rose-700 bg-rose-700 text-white",
+                        Late: "border-amber-600 bg-amber-500 text-white",
+                        Excused: "border-blue-700 bg-blue-700 text-white",
+                      };
+                      return (
+                        <button
+                          key={status}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => markAttendance(student.id, status)}
+                          className={`min-w-24 rounded-lg border px-3 py-2 text-sm font-semibold transition-colors ${
+                            selected ? selectedStyle[status] : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {status}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-col-reverse gap-3 border-t border-slate-200 bg-slate-50 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-slate-600">
+              {counts.unmarked > 0 ? `${counts.unmarked} student(s) still need a status.` : "All students have an attendance status."}
+            </p>
+            <button
+              type="button"
+              onClick={() => void saveAttendance()}
+              disabled={saving || students.length === 0 || counts.unmarked > 0}
+              className="rounded-lg bg-indigo-900 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saving ? "Saving attendance…" : `Save attendance for ${selectedDate}`}
+            </button>
+          </div>
+        </section>
+      </section>
+    </main>
   );
 }

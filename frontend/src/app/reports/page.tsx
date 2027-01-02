@@ -120,6 +120,7 @@ export default function ReportsPage() {
   const [promotionDecisions, setPromotionDecisions] = useState<Record<string, "promote" | "repeat" | "graduate">>({});
   const [savingPromotions, setSavingPromotions] = useState(false);
   const [rosterRevision, setRosterRevision] = useState(0);
+  const [scoreStudentIds, setScoreStudentIds] = useState<Set<string>>(new Set());
 
   const { ready, profile } = useAuthGuard({ requireAcademics: true });
   const effectiveSelectedClass = normalizedRole(profile) === "teacher" && profile?.assignedClass
@@ -128,7 +129,7 @@ export default function ReportsPage() {
 
   const loadStudents = useCallback(async () => {
     if (!canManageAcademicClass(profile, effectiveSelectedClass)) {
-      return [];
+      return { students: [] as Student[], scoredStudentIds: new Set<string>() };
     }
     const snapshot = await getDocs(
       query(
@@ -164,15 +165,33 @@ export default function ReportsPage() {
     for (const student of historical) {
       if (student) byId.set(student.id, student);
     }
-    return [...byId.values()];
-  }, [effectiveSelectedClass, includeFormerStudents, academicYear, profile]);
+    const scoreSnapshot = await getDocs(query(
+      collection(db, "scores"),
+      where("schoolId", "==", SCHOOL.id),
+      where("class", "==", effectiveSelectedClass),
+      where("term", "==", term),
+    ));
+    const scoredStudentIds = new Set(
+      scoreSnapshot.docs
+        .filter((scoreDoc) => {
+          const year = scoreDoc.data().academicYear;
+          return year === academicYear || (includeLegacyRecords && !year);
+        })
+        .map((scoreDoc) => String(scoreDoc.data().studentId || ""))
+        .filter(Boolean)
+    );
+    return { students: [...byId.values()], scoredStudentIds };
+  }, [effectiveSelectedClass, includeFormerStudents, academicYear, includeLegacyRecords, term, profile]);
 
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
     void loadStudents()
-      .then((nextStudents) => {
-        if (!cancelled) setStudents(nextStudents);
+      .then(({ students: nextStudents, scoredStudentIds: nextScoredStudentIds }) => {
+        if (!cancelled) {
+          setStudents(nextStudents);
+          setScoreStudentIds(nextScoredStudentIds);
+        }
       })
       .catch((error: unknown) => {
         if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not load students.");
@@ -184,6 +203,8 @@ export default function ReportsPage() {
       cancelled = true;
     };
   }, [ready, loadStudents, rosterRevision]);
+
+  const reportStudents = students.filter((student) => scoreStudentIds.has(student.id));
 
   useEffect(() => {
     if (!printBulkAfterLoad || bulkReports.length === 0) return;
@@ -337,7 +358,7 @@ export default function ReportsPage() {
   }
 
   async function printSelectedReports() {
-    const selectedStudents = students.filter((student) => selectedStudentIds.has(student.id));
+    const selectedStudents = reportStudents.filter((student) => selectedStudentIds.has(student.id));
     if (selectedStudents.length === 0) {
       setMessage("Select at least one student to print reports.");
       return;
@@ -617,22 +638,35 @@ export default function ReportsPage() {
                 Academic year
                 <input value={academicYear} onChange={(event) => {
                   setLoading(true);
+                  setSelectedStudentIds(new Set());
                   setAcademicYear(event.target.value);
                 }} className="w-full border rounded-lg px-3 py-2 mt-1" />
               </label>
               <label className="font-semibold text-sm text-gray-800">
                 Term
-                <select value={term} onChange={(event) => setTerm(event.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1">
+                <select value={term} onChange={(event) => {
+                  setLoading(true);
+                  setSelectedStudentIds(new Set());
+                  setTerm(event.target.value);
+                }} className="w-full border rounded-lg px-3 py-2 mt-1">
                   {ACADEMIC_TERMS.map((academicTerm) => <option key={academicTerm}>{academicTerm}</option>)}
                 </select>
               </label>
             </div>
             <label className="mb-4 flex items-center gap-2 rounded-xl bg-white p-4 text-sm font-medium text-gray-800 shadow">
-              <input type="checkbox" checked={includeLegacyRecords} onChange={(event) => setIncludeLegacyRecords(event.target.checked)} />
+              <input type="checkbox" checked={includeLegacyRecords} onChange={(event) => {
+                setLoading(true);
+                setSelectedStudentIds(new Set());
+                setIncludeLegacyRecords(event.target.checked);
+              }} />
               Include records with no recorded academic year
             </label>
             <label className="mb-4 flex items-center gap-2 rounded-xl bg-white p-4 text-sm font-medium text-gray-800 shadow">
-              <input type="checkbox" checked={includeFormerStudents} onChange={(event) => setIncludeFormerStudents(event.target.checked)} />
+              <input type="checkbox" checked={includeFormerStudents} onChange={(event) => {
+                setLoading(true);
+                setSelectedStudentIds(new Set());
+                setIncludeFormerStudents(event.target.checked);
+              }} />
               Include former students
             </label>
             {message && <p className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800" role="alert">{message}</p>}
@@ -640,10 +674,10 @@ export default function ReportsPage() {
               <label className="flex items-center gap-2 text-sm font-semibold text-gray-800">
                 <input
                   type="checkbox"
-                  checked={students.length > 0 && students.every((student) => selectedStudentIds.has(student.id))}
+                  checked={reportStudents.length > 0 && reportStudents.every((student) => selectedStudentIds.has(student.id))}
                   onChange={(event) => setSelectedStudentIds(
                     event.target.checked
-                      ? new Set(students.map((student) => student.id))
+                      ? new Set(reportStudents.map((student) => student.id))
                       : new Set()
                   )}
                   aria-label="Select all students in this class"
@@ -727,7 +761,7 @@ export default function ReportsPage() {
               </section>
             )}
             <div className="grid gap-3">
-              {students.map((student) => (
+              {reportStudents.map((student) => (
                 <article key={student.id} className="bg-white p-4 rounded-xl shadow flex flex-wrap justify-between items-center gap-3">
                   <label className="flex min-w-0 items-center gap-3">
                     <input
@@ -751,7 +785,11 @@ export default function ReportsPage() {
                   </button>
                 </article>
               ))}
-              {students.length === 0 && <p className="rounded-xl bg-white p-6 text-center text-gray-700">No students found for this class.</p>}
+              {reportStudents.length === 0 && (
+                <p className="rounded-xl bg-white p-6 text-center text-gray-700">
+                  No scores are recorded for {selectedClass}, {term}, {academicYear}. Students will appear here after scores are entered for this term.
+                </p>
+              )}
             </div>
           </>
         ) : (
