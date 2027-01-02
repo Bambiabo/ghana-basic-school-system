@@ -62,7 +62,14 @@ service cloud.firestore {
     }
     function validAcademicYear(data) {
       return data.academicYear is string
-        && data.academicYear.matches('^[0-9]{4}/[0-9]{4}$');
+        && data.academicYear.matches('^[0-9]{4}/[0-9]{4}$')
+        && int(data.academicYear.split('/')[1]) == int(data.academicYear.split('/')[0]) + 1;
+    }
+    function validFeePeriod(data) {
+      return data.year is string
+        && data.year.matches('^[0-9]{4}/[0-9]{4}$')
+        && int(data.year.split('/')[1]) == int(data.year.split('/')[0]) + 1
+        && validTerm(data);
     }
     function validTerm(data) {
       return data.term is string
@@ -266,19 +273,28 @@ service cloud.firestore {
     // School fees (admins and bursars only)
     match /feeStructures/{docId} {
       allow read: if canManageFees() && sameSchool(resource.data);
-      allow create: if isAdmin() && sameSchool(request.resource.data);
-      allow update, delete: if isAdmin() && sameSchool(resource.data) && sameSchool(request.resource.data);
+      allow create: if isAdmin() && sameSchool(request.resource.data) && validFeePeriod(request.resource.data);
+      allow update: if isAdmin()
+        && sameSchool(resource.data)
+        && sameSchool(request.resource.data)
+        && validFeePeriod(request.resource.data);
+      allow delete: if isAdmin() && sameSchool(resource.data);
     }
     match /studentFees/{docId} {
       allow read: if canManageFees() && sameSchool(resource.data);
-      allow create: if canManageFees() && sameSchool(request.resource.data);
-      allow update, delete: if canManageFees() && sameSchool(resource.data) && sameSchool(request.resource.data);
+      allow create: if canManageFees() && sameSchool(request.resource.data) && validFeePeriod(request.resource.data);
+      allow update: if canManageFees()
+        && sameSchool(resource.data)
+        && sameSchool(request.resource.data)
+        && validFeePeriod(request.resource.data);
+      allow delete: if canManageFees() && sameSchool(resource.data);
     }
     match /payments/{docId} {
       allow read: if canManageFees() && sameSchool(resource.data);
       // Payments are recorded by the signed-in staff member and start un-voided.
       allow create: if canManageFees()
         && sameSchool(request.resource.data)
+        && validFeePeriod(request.resource.data)
         && request.resource.data.recordedBy == request.auth.uid
         && request.resource.data.voided == false
         && request.resource.data.amount is number
@@ -314,7 +330,8 @@ service cloud.firestore {
             && assignedClass() is string
             && assignedClass() == resource.data.class));
       allow create, update: if canManageSchoolRecords()
-        && sameSchool(request.resource.data);
+        && sameSchool(request.resource.data)
+        && validAcademicYear(request.resource.data);
       allow delete: if isAdmin() && sameSchool(resource.data);
     }
 

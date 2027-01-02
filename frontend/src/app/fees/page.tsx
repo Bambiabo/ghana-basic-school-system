@@ -16,7 +16,7 @@ import { db } from "@/lib/firebase";
 import { useAuthGuard, isAdmin } from "@/lib/useAuthGuard";
 import { SCHOOL, CLASSES } from "@/lib/school";
 import { writeAuditLog } from "@/lib/audit";
-import { ACADEMIC_TERMS, isAcademicYear } from "@/lib/academic";
+import { ACADEMIC_TERMS, academicTermQueryValues, normalizeAcademicTerm, normalizeAcademicYear } from "@/lib/academic";
 
 const METHODS = ["Cash", "Mobile Money", "Bank Deposit", "Cheque"];
 
@@ -77,7 +77,7 @@ function makeReceiptNo() {
 }
 
 function yearOptions(current: string) {
-  const start = parseInt(current.split("/")[0], 10) || new Date().getFullYear();
+  const start = parseInt(normalizeAcademicYear(current)?.split("/")[0] || "", 10) || new Date().getFullYear();
   return [`${start - 1}/${start}`, `${start}/${start + 1}`, `${start + 1}/${start + 2}`];
 }
 
@@ -118,27 +118,42 @@ export default function FeesPage() {
 
   const load = useCallback(async () => {
     setError("");
-    if (!isAcademicYear(year)) {
+    const academicYear = normalizeAcademicYear(year);
+    const academicTerm = normalizeAcademicTerm(term);
+    if (!academicYear) {
       setError("Use a valid academic year in the format YYYY/YYYY.");
+      setLoading(false);
+      return;
+    }
+    if (!academicTerm) {
+      setError("Select a valid academic term.");
       setLoading(false);
       return;
     }
     try {
       const [st, fs, sf, pay] = await Promise.all([
         getDocs(query(collection(db, "students"), where("schoolId", "==", SCHOOL.id))),
-        getDocs(query(collection(db, "feeStructures"), where("schoolId", "==", SCHOOL.id), where("year", "==", year), where("term", "==", term))),
-        getDocs(query(collection(db, "studentFees"), where("schoolId", "==", SCHOOL.id), where("year", "==", year), where("term", "==", term))),
-        getDocs(query(collection(db, "payments"), where("schoolId", "==", SCHOOL.id), where("year", "==", year), where("term", "==", term))),
+        getDocs(query(collection(db, "feeStructures"), where("schoolId", "==", SCHOOL.id), where("year", "==", academicYear), where("term", "in", academicTermQueryValues(academicTerm)))),
+        getDocs(query(collection(db, "studentFees"), where("schoolId", "==", SCHOOL.id), where("year", "==", academicYear), where("term", "in", academicTermQueryValues(academicTerm)))),
+        getDocs(query(collection(db, "payments"), where("schoolId", "==", SCHOOL.id), where("year", "==", academicYear), where("term", "in", academicTermQueryValues(academicTerm)))),
       ]);
       setStudents(st.docs
         .filter(d => includeFormer || d.data().status !== "former")
         .map(d => ({ id: d.id, ...d.data() } as StudentRecord))
         .sort((a, b) => (a.name || "").localeCompare(b.name || "")));
-      setStructures(fs.docs.map(d => ({ id: d.id, ...d.data() } as FeeStructure)));
-      setStudentFees(sf.docs.map(d => ({ id: d.id, ...d.data() } as StudentFee)));
+      setStructures(fs.docs
+        .filter((d) => normalizeAcademicYear(String(d.data().year || "")) === academicYear
+          && normalizeAcademicTerm(String(d.data().term || "")) === academicTerm)
+        .map(d => ({ id: d.id, ...d.data(), term: academicTerm, year: academicYear } as FeeStructure)));
+      setStudentFees(sf.docs
+        .filter((d) => normalizeAcademicYear(String(d.data().year || "")) === academicYear
+          && normalizeAcademicTerm(String(d.data().term || "")) === academicTerm)
+        .map(d => ({ id: d.id, ...d.data() } as StudentFee)));
       setPayments(
         pay.docs
-          .map(d => ({ id: d.id, ...d.data() } as Payment))
+          .filter((d) => normalizeAcademicYear(String(d.data().year || "")) === academicYear
+            && normalizeAcademicTerm(String(d.data().term || "")) === academicTerm)
+          .map(d => ({ id: d.id, ...d.data(), term: academicTerm, year: academicYear } as Payment))
           .sort((a: Payment, b: Payment) => (b.createdAt || "").localeCompare(a.createdAt || ""))
       );
     } catch (e) {

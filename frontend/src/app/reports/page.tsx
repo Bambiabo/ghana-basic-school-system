@@ -13,7 +13,7 @@ import {
   getFinalScore,
   type AssessmentValues,
 } from "@/lib/assessment";
-import { ACADEMIC_TERMS, isAcademicYear } from "@/lib/academic";
+import { ACADEMIC_TERMS, academicTermQueryValues, isAcademicYear, normalizeAcademicTerm, normalizeAcademicYear } from "@/lib/academic";
 import { writeAuditLog } from "@/lib/audit";
 
 const TEACHER_REMARKS = [
@@ -75,7 +75,6 @@ type ReportCardData = {
   photoUrl: string;
   attendanceSummary: string;
   commentId: string | null;
-  commentAcademicYear: string | null;
 };
 
 const EMPTY_COMMENTS: CommentRecord = {
@@ -107,7 +106,6 @@ export default function ReportsPage() {
   const [scores, setScores] = useState<ReportScore[]>([]);
   const [comments, setComments] = useState<CommentRecord>(EMPTY_COMMENTS);
   const [commentId, setCommentId] = useState<string | null>(null);
-  const [commentAcademicYear, setCommentAcademicYear] = useState<string | null>(null);
   const [photoUrl, setPhotoUrl] = useState("");
   const [attendanceSummary, setAttendanceSummary] = useState("Not recorded for this term");
   const [savingPhoto, setSavingPhoto] = useState(false);
@@ -149,11 +147,14 @@ export default function ReportsPage() {
       query(
         collection(db, "classHistory"),
         where("schoolId", "==", SCHOOL.id),
-        where("academicYear", "==", academicYear),
         where("fromClass", "==", effectiveSelectedClass),
       )
     );
-    const historical = await Promise.all(historySnapshot.docs.map(async (historyDoc) => {
+    const historical = await Promise.all(historySnapshot.docs
+      .filter((historyDoc) =>
+        normalizeAcademicYear(String(historyDoc.data().academicYear || "")) === academicYear
+      )
+      .map(async (historyDoc) => {
       const studentId = String(historyDoc.data().studentId || "");
       if (!studentId) return null;
       const studentSnapshot = await getDoc(doc(db, "students", studentId));
@@ -161,7 +162,7 @@ export default function ReportsPage() {
       const student = studentSnapshot.data();
       if (!includeFormerStudents && student.status === "former") return null;
       return { id: studentSnapshot.id, ...(student as Omit<Student, "id">), class: effectiveSelectedClass };
-    }));
+      }));
     const byId = new Map(current.map((student) => [student.id, student]));
     for (const student of historical) {
       if (student) byId.set(student.id, student);
@@ -170,13 +171,15 @@ export default function ReportsPage() {
       collection(db, "scores"),
       where("schoolId", "==", SCHOOL.id),
       where("class", "==", effectiveSelectedClass),
-      where("term", "==", term),
+      where("term", "in", academicTermQueryValues(term)),
     ));
     const scoredStudentIds = new Set(
       scoreSnapshot.docs
         .filter((scoreDoc) => {
-          const year = scoreDoc.data().academicYear;
-          return year === academicYear || (includeLegacyRecords && !year);
+        const data = scoreDoc.data();
+        const year = normalizeAcademicYear(String(data.academicYear || ""));
+        return normalizeAcademicTerm(String(data.term || "")) === term
+          && (year === academicYear || (includeLegacyRecords && !data.academicYear));
         })
         .map((scoreDoc) => String(scoreDoc.data().studentId || ""))
         .filter(Boolean)
@@ -242,32 +245,33 @@ export default function ReportsPage() {
           collection(db, "scores"),
           where("schoolId", "==", SCHOOL.id),
           where("studentId", "==", student.id),
-          where("term", "==", term)
+          where("term", "in", academicTermQueryValues(term)),
         )),
         getDocs(query(
           collection(db, "comments"),
           where("schoolId", "==", SCHOOL.id),
           where("studentId", "==", student.id),
-          where("term", "==", term)
+          where("term", "in", academicTermQueryValues(term)),
         )),
         getDocs(query(
           collection(db, "attendance"),
           where("schoolId", "==", SCHOOL.id),
-          where("studentId", "==", student.id)
+          where("studentId", "==", student.id),
+          where("term", "in", academicTermQueryValues(term)),
         )),
         getDocs(query(
           collection(db, "classHistory"),
           where("schoolId", "==", SCHOOL.id),
           where("studentId", "==", student.id),
-          where("academicYear", "==", academicYear)
         )),
     ]);
 
     const reportScores: ReportScore[] = [];
     for (const scoreDoc of scoreSnapshot.docs) {
       const stored = scoreDoc.data();
-      if (stored.academicYear !== academicYear &&
-          !(includeLegacyRecords && !stored.academicYear)) continue;
+      if (normalizeAcademicTerm(String(stored.term || "")) !== term
+        || (normalizeAcademicYear(String(stored.academicYear || "")) !== academicYear
+          && !(includeLegacyRecords && !stored.academicYear))) continue;
       const migration = getLegacyAssessmentMigration(stored);
       if (migration) await updateDoc(doc(db, "scores", scoreDoc.id), migration);
       const assessment = normalizeAssessment(stored);
@@ -282,13 +286,18 @@ export default function ReportsPage() {
     }
 
     const matchingComment = commentSnapshot.docs.find((commentDoc) => {
-      const year = commentDoc.data().academicYear;
-      return year === academicYear || (includeLegacyRecords && !year);
+      const data = commentDoc.data();
+      const year = normalizeAcademicYear(String(data.academicYear || ""));
+      return normalizeAcademicTerm(String(data.term || "")) === term
+        && (year === academicYear || (includeLegacyRecords && !data.academicYear));
     });
     const reportComments = matchingComment
       ? { ...EMPTY_COMMENTS, ...(matchingComment.data() as CommentRecord) }
       : { ...EMPTY_COMMENTS };
-    const matchingHistory = historySnapshot.docs.find((historyDoc) => historyDoc.data().status);
+    const matchingHistory = historySnapshot.docs.find((historyDoc) =>
+      normalizeAcademicYear(String(historyDoc.data().academicYear || "")) === academicYear
+      && historyDoc.data().status
+    );
     if (matchingHistory && !reportComments.promotionStatus) {
       reportComments.promotionStatus = matchingHistory.data().status as "promote" | "repeat" | "graduate";
     }
@@ -297,13 +306,14 @@ export default function ReportsPage() {
         collection(db, "scores"),
         where("schoolId", "==", SCHOOL.id),
         where("class", "==", student.class),
-        where("term", "==", term)
+        where("term", "in", academicTermQueryValues(term)),
       ));
       const totals = new Map<string, number>();
       for (const scoreDoc of classScoreSnapshot.docs) {
         const stored = scoreDoc.data();
-        if (stored.academicYear !== academicYear &&
-            !(includeLegacyRecords && !stored.academicYear)) continue;
+        if (normalizeAcademicTerm(String(stored.term || "")) !== term
+          || (normalizeAcademicYear(String(stored.academicYear || "")) !== academicYear
+            && !(includeLegacyRecords && !stored.academicYear))) continue;
         const assessment = normalizeAssessment(stored);
         const total = getFinalScore(assessment);
         if (total === null) continue;
@@ -318,9 +328,9 @@ export default function ReportsPage() {
 
     const periodAttendance = attendanceSnapshot.docs
       .map((attendanceDoc) => attendanceDoc.data() as AttendanceRecord)
-      .filter((record) => record.term === term &&
-        (record.academicYear === academicYear ||
-          (includeLegacyRecords && !record.academicYear)));
+      .filter((record) => normalizeAcademicTerm(String(record.term || "")) === term
+        && (normalizeAcademicYear(String(record.academicYear || "")) === academicYear
+          || (includeLegacyRecords && !record.academicYear)));
     let reportAttendance = "Not recorded for this term";
     if (periodAttendance.length > 0) {
       const present = periodAttendance.filter((record) => record.status === "Present" || record.status === "Late").length;
@@ -335,9 +345,6 @@ export default function ReportsPage() {
       photoUrl: student.photo || "",
       attendanceSummary: reportAttendance,
       commentId: matchingComment?.id ?? null,
-      commentAcademicYear: typeof matchingComment?.data().academicYear === "string"
-        ? matchingComment.data().academicYear
-        : null,
     };
   }
 
@@ -351,7 +358,6 @@ export default function ReportsPage() {
     setPhotoUrl(student.photo || "");
     setComments({ ...EMPTY_COMMENTS });
     setCommentId(null);
-    setCommentAcademicYear(null);
     setScores([]);
     setAttendanceSummary("Not recorded for this term");
 
@@ -361,7 +367,6 @@ export default function ReportsPage() {
       setPhotoUrl(report.photoUrl);
       setComments(report.comments);
       setCommentId(report.commentId);
-      setCommentAcademicYear(report.commentAcademicYear);
       setAttendanceSummary(report.attendanceSummary);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load this report.");
@@ -453,8 +458,14 @@ export default function ReportsPage() {
 
   async function saveComments() {
     if (!selectedStudent) return;
-    if (!isAcademicYear(academicYear)) {
+    const canonicalYear = normalizeAcademicYear(academicYear);
+    const canonicalTerm = normalizeAcademicTerm(term);
+    if (!canonicalYear) {
       setMessage("Use a valid academic year in the format YYYY/YYYY.");
+      return;
+    }
+    if (!canonicalTerm) {
+      setMessage("Select a valid academic term.");
       return;
     }
     if (!canManageAcademicClass(profile, selectedStudent.class)) {
@@ -468,8 +479,8 @@ export default function ReportsPage() {
       studentId: selectedStudent.id,
       studentName: selectedStudent.name,
       class: selectedStudent.class,
-      term,
-      ...(commentId && !commentAcademicYear ? {} : { academicYear }),
+      term: canonicalTerm,
+      academicYear: canonicalYear,
       teacherName: comments.teacherName || "",
       teacherComment: comments.teacherComment || "",
       conduct: comments.conduct || "",
@@ -488,7 +499,6 @@ export default function ReportsPage() {
       } else {
         const newComment = await addDoc(collection(db, "comments"), data);
         setCommentId(newComment.id);
-        setCommentAcademicYear(academicYear);
       }
       setMessage("Report remarks and details saved.");
     } catch (error) {
@@ -516,11 +526,13 @@ export default function ReportsPage() {
       setMessage("Only an admin or head teacher can save year-end decisions.");
       return;
     }
-    if (term !== "Term 3") {
+    const canonicalYear = normalizeAcademicYear(academicYear);
+    const canonicalTerm = normalizeAcademicTerm(term);
+    if (canonicalTerm !== "Term 3") {
       setMessage("Year-end promotion decisions can only be saved after Term 3.");
       return;
     }
-    if (!isAcademicYear(academicYear)) {
+    if (!canonicalYear) {
       setMessage("Use a valid academic year in the format YYYY/YYYY.");
       return;
     }
@@ -536,7 +548,7 @@ export default function ReportsPage() {
           collection(db, "comments"),
           where("schoolId", "==", SCHOOL.id),
           where("studentId", "==", student.id),
-          where("term", "==", term),
+          where("term", "in", academicTermQueryValues(term)),
         ))
       ));
       let batch = writeBatch(db);
@@ -557,14 +569,14 @@ export default function ReportsPage() {
         if (nextClass) studentUpdate.class = nextClass;
         batch.update(doc(db, "students", student.id), studentUpdate);
         batchSize += 1;
-        batch.set(doc(db, "classHistory", `promotion-${SCHOOL.id}-${academicYear}-${student.id}`), {
+        batch.set(doc(db, "classHistory", `promotion-${SCHOOL.id}-${canonicalYear.replace("/", "-")}-${student.id}`), {
           schoolId: SCHOOL.id,
           studentId: student.id,
           studentName: student.name,
           fromClass: student.class,
           toClass,
           class: student.class,
-          academicYear,
+          academicYear: canonicalYear,
           status: decision,
           recordedAt: new Date().toISOString(),
           recordedBy: profile?.uid || "",
@@ -572,12 +584,13 @@ export default function ReportsPage() {
         });
         batchSize += 1;
         const existing = commentMatches[studentIndex].docs.find((commentDoc) =>
-          commentDoc.data().academicYear === academicYear
+          normalizeAcademicYear(String(commentDoc.data().academicYear || "")) === canonicalYear
+          && normalizeAcademicTerm(String(commentDoc.data().term || "")) === canonicalTerm
         );
         if (existing) {
           batch.update(doc(db, "comments", existing.id), {
             promotionStatus: decision,
-            academicYear,
+            academicYear: canonicalYear,
             updatedAt: new Date().toISOString(),
           });
         } else {
@@ -586,8 +599,8 @@ export default function ReportsPage() {
             studentId: student.id,
             studentName: student.name,
             class: student.class,
-            term,
-            academicYear,
+            term: canonicalTerm,
+            academicYear: canonicalYear,
             promotionStatus: decision,
             updatedAt: new Date().toISOString(),
           });
@@ -603,8 +616,8 @@ export default function ReportsPage() {
           actorName: profile?.name || profile?.email,
           action: "promotion.saved",
           entity: "promotion",
-          entityId: `${student.id}-${academicYear}`,
-          changes: { studentId: student.id, studentName: student.name, fromClass: student.class, toClass, status: decision, academicYear },
+          entityId: `${student.id}-${canonicalYear}`,
+          changes: { studentId: student.id, studentName: student.name, fromClass: student.class, toClass, status: decision, academicYear: canonicalYear },
         });
       }
       if (batchSize > 0) commitChunks.push(batch.commit());
@@ -654,7 +667,7 @@ export default function ReportsPage() {
                 <input value={academicYear} onChange={(event) => {
                   setLoading(true);
                   setSelectedStudentIds(new Set());
-                  setAcademicYear(event.target.value);
+                  setAcademicYear(normalizeAcademicYear(event.target.value) || event.target.value);
                 }} className="w-full border rounded-lg px-3 py-2 mt-1" />
               </label>
               <label className="font-semibold text-sm text-gray-800">

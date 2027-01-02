@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasExactAttendanceRoster, isValidCalendarDate, validateAssessment, validatePassword } from "../src/validation.js";
+import {
+  hasExactAttendanceRoster,
+  isValidCalendarDate,
+  normalizeAcademicTerm,
+  normalizeAcademicYear,
+  validateAssessment,
+  validatePassword,
+} from "../src/validation.js";
 
 test("accepts valid 30/70 assessment scores", () => {
   assert.equal(validateAssessment(30, 70), true);
@@ -33,4 +40,12 @@ test("requires one valid attendance status for every roster student", () => {
   assert.equal(hasExactAttendanceRoster({ "1": "Present", "3": "Absent" }, [1, 2]), false);
   assert.equal(hasExactAttendanceRoster({ "1": "Present", "2": "Unknown" }, [1, 2]), false);
   assert.equal(hasExactAttendanceRoster([], []), false);
+});
+
+test("normalizes valid academic years and terms to canonical labels", () => {
+  assert.equal(normalizeAcademicYear(" 2026/2027 "), "2026/2027");
+  assert.equal(normalizeAcademicYear("2026/2028"), null);
+  assert.equal(normalizeAcademicTerm("term1"), "Term 1");
+  assert.equal(normalizeAcademicTerm("2nd Term"), "Term 2");
+  assert.equal(normalizeAcademicTerm("Term 4"), null);
 });

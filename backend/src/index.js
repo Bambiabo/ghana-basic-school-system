@@ -5,7 +5,14 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { Resend } from "resend";
 import pkg from "pg";
-import { hasExactAttendanceRoster, isValidCalendarDate, validateAssessment, validatePassword as isStrongPassword } from "./validation.js";
+import {
+  hasExactAttendanceRoster,
+  isValidCalendarDate,
+  normalizeAcademicTerm,
+  normalizeAcademicYear,
+  validateAssessment,
+  validatePassword as isStrongPassword,
+} from "./validation.js";
 
 const { Pool } = pkg;
 const app = express();
@@ -136,6 +143,7 @@ async function initDB() {
       school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
       student_id INTEGER NOT NULL,
       class TEXT NOT NULL,
+      academic_year TEXT,
       term TEXT NOT NULL,
       subject TEXT NOT NULL,
       cat1 INTEGER NOT NULL DEFAULT 0,
@@ -145,7 +153,6 @@ async function initDB() {
       class_score INTEGER,
       exam_score INTEGER,
       legacy_assessment BOOLEAN NOT NULL DEFAULT FALSE,
-      UNIQUE (school_id, student_id, term, subject),
       FOREIGN KEY (school_id, student_id) REFERENCES students(school_id, id)
     );
     CREATE TABLE IF NOT EXISTS attendance (
@@ -153,6 +160,8 @@ async function initDB() {
       school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
       class TEXT NOT NULL,
       date TEXT NOT NULL,
+      academic_year TEXT,
+      term TEXT,
       records JSONB NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (school_id, class, date)
@@ -161,6 +170,7 @@ async function initDB() {
       id SERIAL PRIMARY KEY,
       school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
       student_id INTEGER NOT NULL,
+      academic_year TEXT,
       term TEXT NOT NULL,
       teacher_comment TEXT,
       head_comment TEXT,
@@ -168,8 +178,7 @@ async function initDB() {
       conduct TEXT,
       attitude TEXT,
       reopening_date TEXT,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      UNIQUE (school_id, student_id, term)
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE TABLE IF NOT EXISTS fee_structures (
       id SERIAL PRIMARY KEY,
@@ -207,10 +216,24 @@ async function initDB() {
     ALTER TABLE students ADD COLUMN IF NOT EXISTS school_id UUID;
     ALTER TABLE scores ADD COLUMN IF NOT EXISTS school_id UUID;
     ALTER TABLE attendance ADD COLUMN IF NOT EXISTS school_id UUID;
+    ALTER TABLE scores ADD COLUMN IF NOT EXISTS academic_year TEXT;
+    ALTER TABLE attendance ADD COLUMN IF NOT EXISTS academic_year TEXT;
+    ALTER TABLE attendance ADD COLUMN IF NOT EXISTS term TEXT;
+    ALTER TABLE comments ADD COLUMN IF NOT EXISTS academic_year TEXT;
     ALTER TABLE comments ADD COLUMN IF NOT EXISTS school_id UUID;
     ALTER TABLE fee_structures ADD COLUMN IF NOT EXISTS school_id UUID;
     ALTER TABLE student_fees ADD COLUMN IF NOT EXISTS school_id UUID;
     ALTER TABLE fee_payments ADD COLUMN IF NOT EXISTS school_id UUID;
+    UPDATE scores sc SET academic_year=sh.academic_year
+      FROM schools sh WHERE sc.school_id=sh.id AND sc.academic_year IS NULL AND sh.academic_year IS NOT NULL;
+    UPDATE comments c SET academic_year=sh.academic_year
+      FROM schools sh WHERE c.school_id=sh.id AND c.academic_year IS NULL AND sh.academic_year IS NOT NULL;
+    ALTER TABLE scores DROP CONSTRAINT IF EXISTS scores_school_id_student_id_term_subject_key;
+    ALTER TABLE comments DROP CONSTRAINT IF EXISTS comments_school_id_student_id_term_key;
+    CREATE UNIQUE INDEX IF NOT EXISTS scores_school_student_year_term_subject_key
+      ON scores(school_id,student_id,academic_year,term,subject);
+    CREATE UNIQUE INDEX IF NOT EXISTS comments_school_student_year_term_key
+      ON comments(school_id,student_id,academic_year,term);
     CREATE TABLE IF NOT EXISTS verification_codes (
       id SERIAL PRIMARY KEY,
       email TEXT NOT NULL,
@@ -393,10 +416,11 @@ app.post("/api/register-school", asyncRoute(async (req, res) => {
   const schoolName = requireString(req.body.schoolName, "School name", 150);
   const email = normalizeEmail(req.body.email);
   const name = requireString(req.body.adminName, "Administrator name", 100);
+  const academicYear = normalizeAcademicYear(req.body.academicYear || "2026/2027");
   const password = req.body.password;
   const code = String(req.body.code || "").trim();
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) {
-    return res.status(400).json({ error: "Valid email and 6-digit code are required" });
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code) || !academicYear) {
+    return res.status(400).json({ error: "Valid email, 6-digit code, and academic year are required" });
   }
   validatePassword(password);
   const verification = await pool.query(
@@ -413,10 +437,10 @@ app.post("/api/register-school", asyncRoute(async (req, res) => {
     const schoolId = crypto.randomUUID();
     const slug = `${schoolName.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,80)}-${crypto.randomBytes(3).toString("hex")}`;
     const school = await client.query(
-      `INSERT INTO schools (id,name,slug,school_type,levels,region,district,contact_email,contact_phone,status,plan_code,trial_ends_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'trial','FREE_TRIAL',NOW()+INTERVAL '30 days') RETURNING id,name,slug`,
+      `INSERT INTO schools (id,name,slug,school_type,levels,region,district,contact_email,contact_phone,status,plan_code,academic_year,trial_ends_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'trial','FREE_TRIAL',$10,NOW()+INTERVAL '30 days') RETURNING id,name,slug`,
       [schoolId, schoolName, slug, req.body.schoolType || "Basic", Array.isArray(req.body.levels) ? req.body.levels : [],
-       req.body.region || null, req.body.district || null, email, req.body.phone || null]
+       req.body.region || null, req.body.district || null, email, req.body.phone || null, academicYear]
     );
     const hashedPassword = await bcrypt.hash(password, 12);
     const admin = await client.query(
@@ -424,7 +448,7 @@ app.post("/api/register-school", asyncRoute(async (req, res) => {
       [schoolId,name,email,hashedPassword]
     );
     await client.query("INSERT INTO admission_counters (school_id,prefix,academic_year,next_number) VALUES ($1,$2,$3,1)",
-      [schoolId, req.body.admissionPrefix || "VEC", req.body.academicYear || "2026/2027"]);
+      [schoolId, req.body.admissionPrefix || "VEC", academicYear]);
     await client.query("DELETE FROM verification_codes WHERE email=$1",[email]);
     await client.query("INSERT INTO audit_logs (school_id,actor_user_id,action,entity_type,entity_id) VALUES ($1,$2,'school.register','school',$1)",
       [schoolId,admin.rows[0].id]);
@@ -677,6 +701,8 @@ app.get("/api/school",asyncRoute(async(req,res)=>{
 }));
 app.post("/api/school/setup",requireRole("School Admin","Head/Proprietor"),asyncRoute(async(req,res)=>{
   const progress=Math.min(100,Math.max(0,Number(req.body.progress)||0));
+  const academicYear=req.body.academicYear===undefined?null:normalizeAcademicYear(req.body.academicYear);
+  if (req.body.academicYear!==undefined&&!academicYear) return res.status(400).json({error:"Use a valid academic year in the format YYYY/YYYY"});
   const update=await pool.query(`
     UPDATE schools SET
       name=COALESCE(NULLIF($2,''),name),
@@ -696,7 +722,7 @@ app.post("/api/school/setup",requireRole("School Admin","Head/Proprietor"),async
      typeof req.body.name==="string"?req.body.name.slice(0,150):null,
      req.body.region||null,req.body.district||null,req.body.contactEmail||null,
      req.body.contactPhone||null,req.body.address||null,req.body.logoUrl||null,
-     req.body.academicYear||null,req.body.admissionPrefix||null,progress]);
+     academicYear,req.body.admissionPrefix||null,progress]);
   await audit({schoolId:req.schoolId,actorId:req.user.id,action:"school.setup_updated",entityType:"school",entityId:req.schoolId,metadata:{progress}});
   res.json(update.rows[0]);
 }));
@@ -709,10 +735,12 @@ app.get("/api/fee-structures",requireRole("School Admin","Head/Proprietor","Acco
 }));
 app.post("/api/fee-structures",requireRole("School Admin","Head/Proprietor","Accountant"),asyncRoute(async(req,res)=>{
   const name=requireString(req.body.name,"Fee name",100);
-  const academicYear=requireString(req.body.academicYear,"Academic year",20);
-  const term=requireString(req.body.term,"Term",20);
+  const academicYear=normalizeAcademicYear(req.body.academicYear);
+  const term=normalizeAcademicTerm(req.body.term);
   const amount=Number(req.body.amount);
   const className=req.body.class?requireString(req.body.class,"Class",30):null;
+  if (!academicYear) return res.status(400).json({error:"Use a valid academic year in the format YYYY/YYYY"});
+  if (!term) return res.status(400).json({error:"Select a valid academic term"});
   if (!Number.isFinite(amount)||amount<0) return res.status(400).json({error:"Amount must be a positive number"});
   const result=await pool.query(`
     INSERT INTO fee_structures (school_id,name,academic_year,term,class,amount)
@@ -884,22 +912,33 @@ app.delete("/api/students/:id",requireRole("School Admin","Head/Proprietor"),asy
 }));
 
 app.get("/api/scores",requireRole("School Admin","Head/Proprietor","Teacher","Parent"),asyncRoute(async(req,res)=>{
+  if (Boolean(req.query.academicYear)!==Boolean(req.query.term)) {
+    return res.status(400).json({error:"academicYear and term must be provided together"});
+  }
+  const academicYear=req.query.academicYear?normalizeAcademicYear(String(req.query.academicYear)):null;
+  const term=req.query.term?normalizeAcademicTerm(String(req.query.term)):null;
+  if (req.query.academicYear&&!academicYear) return res.status(400).json({error:"Use a valid academic year in the format YYYY/YYYY"});
+  if (req.query.term&&!term) return res.status(400).json({error:"Select a valid academic term"});
   let sql=`
-    SELECT id,student_id AS "studentId",class,term,subject,class_score AS "classScore",exam_score AS "examScore",
+    SELECT id,student_id AS "studentId",class,academic_year AS "academicYear",term,subject,class_score AS "classScore",exam_score AS "examScore",
       (COALESCE(class_score,0)+COALESCE(exam_score,0)) AS "totalScore",legacy_assessment AS "legacyAssessment"
     FROM scores WHERE school_id=$1`;
   const params=[req.schoolId];
+  if (academicYear&&term) {
+    params.push(academicYear,term);
+    sql+=" AND academic_year=$2 AND term=$3";
+  }
   if (req.user.role==="Teacher") {
     sql+=` AND EXISTS (
       SELECT 1 FROM staff_assignments a
-      WHERE a.school_id=scores.school_id AND a.user_id=$2 AND a.class_name=scores.class
+      WHERE a.school_id=scores.school_id AND a.user_id=$${params.length+1} AND a.class_name=scores.class
         AND (a.subject IS NULL OR a.subject=scores.subject)
     )`;
     params.push(req.user.id);
   } else if (req.user.role==="Parent") {
     sql+=` AND EXISTS (
       SELECT 1 FROM parent_student_links p
-      WHERE p.school_id=scores.school_id AND p.parent_user_id=$2 AND p.student_id=scores.student_id
+      WHERE p.school_id=scores.school_id AND p.parent_user_id=$${params.length+1} AND p.student_id=scores.student_id
     )`;
     params.push(req.user.id);
   }
@@ -911,6 +950,7 @@ app.post("/api/scores",requireRole("School Admin","Head/Proprietor","Teacher"),a
   const scores=req.body.scores;
   if (!Array.isArray(scores)||scores.length>200) return res.status(400).json({error:"Scores must be an array"});
   for (const score of scores) {
+    if (!score||typeof score!=="object"||Array.isArray(score)) return res.status(400).json({error:"Each score must be an object"});
     const classScore=Number(score.classScore);
     const examScore=Number(score.examScore);
     if (!validateAssessment(classScore,examScore)) return res.status(400).json({error:"Class Score must be 0-30 and Examination Score must be 0-70"});
@@ -918,29 +958,45 @@ app.post("/api/scores",requireRole("School Admin","Head/Proprietor","Teacher"),a
     if (!Number.isInteger(studentId)) return res.status(400).json({error:"Valid studentId is required"});
     const className=requireString(score.class,"Class",30);
     const subject=requireString(score.subject,"Subject",100);
+    const academicYear=normalizeAcademicYear(score.academicYear||req.body.academicYear);
+    const term=normalizeAcademicTerm(score.term||req.body.term);
+    if (!academicYear) return res.status(400).json({error:"Each score requires a valid academic year"});
+    if (!term) return res.status(400).json({error:"Each score requires a valid academic term"});
     const student=await pool.query("SELECT id,class FROM students WHERE id=$1 AND school_id=$2",[studentId,req.schoolId]);
     if (!student.rows.length) return res.status(404).json({error:"Student not found"});
     if (student.rows[0].class!==className) return res.status(400).json({error:"The score class must match the student's current class"});
     if (!await hasClassAssignment(req.user,className,subject)) return res.status(403).json({error:"You are not assigned to this class and subject"});
     await pool.query(`
-      INSERT INTO scores (school_id,student_id,class,term,subject,class_score,exam_score,legacy_assessment)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,FALSE)
-      ON CONFLICT (school_id,student_id,term,subject) DO UPDATE SET class=EXCLUDED.class,class_score=EXCLUDED.class_score,exam_score=EXCLUDED.exam_score,legacy_assessment=FALSE`,
-      [req.schoolId,studentId,className,requireString(score.term,"Term",20),subject,classScore,examScore]);
+      INSERT INTO scores (school_id,student_id,class,academic_year,term,subject,class_score,exam_score,legacy_assessment)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE)
+      ON CONFLICT (school_id,student_id,academic_year,term,subject)
+      DO UPDATE SET class=EXCLUDED.class,class_score=EXCLUDED.class_score,exam_score=EXCLUDED.exam_score,legacy_assessment=FALSE`,
+      [req.schoolId,studentId,className,academicYear,term,subject,classScore,examScore]);
   }
   await audit({schoolId:req.schoolId,actorId:req.user.id,action:"marks.changed",entityType:"scores",metadata:{count:scores.length}});
   res.json({message:"Scores saved"});
 }));
 
 app.get("/api/attendance",requireRole("School Admin","Head/Proprietor","Teacher","Parent"),asyncRoute(async(req,res)=>{
+  if (Boolean(req.query.academicYear)!==Boolean(req.query.term)) {
+    return res.status(400).json({error:"academicYear and term must be provided together"});
+  }
+  const academicYear=req.query.academicYear?normalizeAcademicYear(String(req.query.academicYear)):null;
+  const term=req.query.term?normalizeAcademicTerm(String(req.query.term)):null;
+  if (req.query.academicYear&&!academicYear) return res.status(400).json({error:"Use a valid academic year in the format YYYY/YYYY"});
+  if (req.query.term&&!term) return res.status(400).json({error:"Select a valid academic term"});
   let sql="SELECT * FROM attendance WHERE school_id=$1";
   const params=[req.schoolId];
+  if (academicYear&&term) {
+    params.push(academicYear,term);
+    sql+=" AND academic_year=$2 AND term=$3";
+  }
   if (req.user.role==="Teacher") {
-    sql+=" AND EXISTS (SELECT 1 FROM staff_assignments a WHERE a.school_id=attendance.school_id AND a.user_id=$2 AND a.class_name=attendance.class)";
+    sql+=` AND EXISTS (SELECT 1 FROM staff_assignments a WHERE a.school_id=attendance.school_id AND a.user_id=$${params.length+1} AND a.class_name=attendance.class)`;
     params.push(req.user.id);
   } else if (req.user.role==="Parent") {
-    sql+=" AND class IN (SELECT DISTINCT s.class FROM students s JOIN parent_student_links p ON p.school_id=s.school_id AND p.student_id=s.id WHERE s.school_id=$2 AND p.parent_user_id=$3)";
-    params.push(req.schoolId,req.user.id);
+    sql+=` AND class IN (SELECT DISTINCT s.class FROM students s JOIN parent_student_links p ON p.school_id=s.school_id AND p.student_id=s.id WHERE s.school_id=$1 AND p.parent_user_id=$${params.length+1})`;
+    params.push(req.user.id);
   }
   const result=await pool.query(`${sql} ORDER BY date DESC`,params);
   if (req.user.role!=="Parent") return res.json(result.rows);
@@ -954,6 +1010,10 @@ app.get("/api/attendance",requireRole("School Admin","Head/Proprietor","Teacher"
 app.post("/api/attendance",requireRole("School Admin","Head/Proprietor","Teacher"),asyncRoute(async(req,res)=>{
   const date=requireString(req.body.date,"Date",10);
   const className=requireString(req.body.class,"Class",30);
+  const academicYear=normalizeAcademicYear(req.body.academicYear);
+  const term=normalizeAcademicTerm(req.body.term);
+  if (!academicYear) return res.status(400).json({error:"A valid academic year is required"});
+  if (!term) return res.status(400).json({error:"A valid academic term is required"});
   if (!isValidCalendarDate(date) || !req.body.records || typeof req.body.records!=="object" || Array.isArray(req.body.records)) {
     return res.status(400).json({error:"Valid date, class and attendance records are required"});
   }
@@ -964,25 +1024,29 @@ app.post("/api/attendance",requireRole("School Admin","Head/Proprietor","Teacher
     return res.status(400).json({error:"Attendance must include each student in the selected class exactly once"});
   }
   await pool.query(`
-    INSERT INTO attendance (school_id,class,date,records) VALUES ($1,$2,$3,$4)
-    ON CONFLICT (school_id,class,date) DO UPDATE SET records=EXCLUDED.records`,
-    [req.schoolId,className,date,req.body.records]);
-  await audit({schoolId:req.schoolId,actorId:req.user.id,action:"attendance.changed",entityType:"attendance",entityId:`${className}:${date}`,metadata:{className,date,studentCount:Object.keys(req.body.records).length}});
+    INSERT INTO attendance (school_id,class,date,academic_year,term,records) VALUES ($1,$2,$3,$4,$5,$6)
+    ON CONFLICT (school_id,class,date) DO UPDATE SET academic_year=EXCLUDED.academic_year,term=EXCLUDED.term,records=EXCLUDED.records`,
+    [req.schoolId,className,date,academicYear,term,req.body.records]);
+  await audit({schoolId:req.schoolId,actorId:req.user.id,action:"attendance.changed",entityType:"attendance",entityId:`${className}:${date}`,metadata:{className,date,academicYear,term,studentCount:Object.keys(req.body.records).length}});
   res.json({message:"Attendance saved"});
 }));
 
 app.get("/api/comments",requireRole("School Admin","Head/Proprietor","Teacher","Parent"),asyncRoute(async(req,res)=>{
-  const {studentId,term}=req.query;
-  if (!studentId||!term) return res.status(400).json({error:"studentId and term are required"});
+  const {studentId}=req.query;
+  if (!studentId||!req.query.academicYear||!req.query.term) return res.status(400).json({error:"studentId, academicYear and term are required"});
   const id=Number(studentId);
   if (!Number.isInteger(id)) return res.status(400).json({error:"Valid studentId is required"});
-  let sql="SELECT c.* FROM comments c JOIN students s ON s.school_id=c.school_id AND s.id=c.student_id WHERE c.school_id=$1 AND c.student_id=$2 AND c.term=$3";
-  const params=[req.schoolId,id,String(term)];
+  const academicYear=normalizeAcademicYear(String(req.query.academicYear));
+  const term=normalizeAcademicTerm(String(req.query.term));
+  if (!academicYear) return res.status(400).json({error:"Use a valid academic year in the format YYYY/YYYY"});
+  if (!term) return res.status(400).json({error:"Select a valid academic term"});
+  let sql="SELECT c.* FROM comments c JOIN students s ON s.school_id=c.school_id AND s.id=c.student_id WHERE c.school_id=$1 AND c.student_id=$2 AND c.academic_year=$3 AND c.term=$4";
+  const params=[req.schoolId,id,academicYear,term];
   if (req.user.role==="Teacher") {
-    sql+=" AND EXISTS (SELECT 1 FROM staff_assignments a WHERE a.school_id=s.school_id AND a.user_id=$4 AND a.class_name=s.class)";
+    sql+=" AND EXISTS (SELECT 1 FROM staff_assignments a WHERE a.school_id=s.school_id AND a.user_id=$5 AND a.class_name=s.class)";
     params.push(req.user.id);
   } else if (req.user.role==="Parent") {
-    sql+=" AND EXISTS (SELECT 1 FROM parent_student_links p WHERE p.school_id=s.school_id AND p.parent_user_id=$4 AND p.student_id=s.id)";
+    sql+=" AND EXISTS (SELECT 1 FROM parent_student_links p WHERE p.school_id=s.school_id AND p.parent_user_id=$5 AND p.student_id=s.id)";
     params.push(req.user.id);
   }
   const result=await pool.query(sql,params);
@@ -990,29 +1054,32 @@ app.get("/api/comments",requireRole("School Admin","Head/Proprietor","Teacher","
 }));
 app.post("/api/comments",requireRole("School Admin","Head/Proprietor","Teacher"),asyncRoute(async(req,res)=>{
   const studentId=Number(req.body.studentId);
-  const term=requireString(req.body.term,"Term",20);
+  const academicYear=normalizeAcademicYear(req.body.academicYear);
+  const term=normalizeAcademicTerm(req.body.term);
+  if (!academicYear) return res.status(400).json({error:"A valid academic year is required"});
+  if (!term) return res.status(400).json({error:"A valid academic term is required"});
   if (!Number.isInteger(studentId)) return res.status(400).json({error:"Valid studentId is required"});
   const student=await pool.query("SELECT id,class FROM students WHERE school_id=$1 AND id=$2",[req.schoolId,studentId]);
   if (!student.rows.length) return res.status(404).json({error:"Student not found"});
   if (!await hasClassAssignment(req.user,student.rows[0].class)) return res.status(403).json({error:"You are not assigned to this class"});
   if (req.user.role==="Teacher") {
     await pool.query(`
-      INSERT INTO comments (school_id,student_id,term,teacher_comment,conduct,attitude)
-      VALUES ($1,$2,$3,$4,$5,$6)
-      ON CONFLICT (school_id,student_id,term) DO UPDATE SET teacher_comment=EXCLUDED.teacher_comment,
+      INSERT INTO comments (school_id,student_id,academic_year,term,teacher_comment,conduct,attitude)
+      VALUES ($1,$2,$3,$4,$5,$6,$7)
+      ON CONFLICT (school_id,student_id,academic_year,term) DO UPDATE SET teacher_comment=EXCLUDED.teacher_comment,
         conduct=EXCLUDED.conduct,attitude=EXCLUDED.attitude,updated_at=NOW()`,
-    [req.schoolId,studentId,term,String(req.body.teacherComment||"").slice(0,1000),
+    [req.schoolId,studentId,academicYear,term,String(req.body.teacherComment||"").slice(0,1000),
       String(req.body.conduct||"").slice(0,100),String(req.body.attitude||"").slice(0,100)]);
   } else {
     await pool.query(`
-      INSERT INTO comments (school_id,student_id,term,teacher_comment,head_comment,attendance,conduct,attitude,reopening_date)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-      ON CONFLICT (school_id,student_id,term) DO UPDATE SET teacher_comment=EXCLUDED.teacher_comment,head_comment=EXCLUDED.head_comment,
+      INSERT INTO comments (school_id,student_id,academic_year,term,teacher_comment,head_comment,attendance,conduct,attitude,reopening_date)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      ON CONFLICT (school_id,student_id,academic_year,term) DO UPDATE SET teacher_comment=EXCLUDED.teacher_comment,head_comment=EXCLUDED.head_comment,
         attendance=EXCLUDED.attendance,conduct=EXCLUDED.conduct,attitude=EXCLUDED.attitude,reopening_date=EXCLUDED.reopening_date,updated_at=NOW()`,
-      [req.schoolId,studentId,term,String(req.body.teacherComment||"").slice(0,1000),String(req.body.headComment||"").slice(0,1000),
+      [req.schoolId,studentId,academicYear,term,String(req.body.teacherComment||"").slice(0,1000),String(req.body.headComment||"").slice(0,1000),
        String(req.body.attendance||"").slice(0,100),String(req.body.conduct||"").slice(0,100),String(req.body.attitude||"").slice(0,100),String(req.body.reopeningDate||"").slice(0,20)]);
   }
-  await audit({schoolId:req.schoolId,actorId:req.user.id,action:"report.comments_changed",entityType:"comment",entityId:`${studentId}:${term}`});
+  await audit({schoolId:req.schoolId,actorId:req.user.id,action:"report.comments_changed",entityType:"comment",entityId:`${studentId}:${academicYear}:${term}`});
   res.json({message:"Comments saved"});
 }));
 

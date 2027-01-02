@@ -13,13 +13,12 @@ import {
   validateAssessmentPair,
 } from "@/lib/assessment";
 import { writeAuditLog } from "@/lib/audit";
-import { ACADEMIC_TERMS, isAcademicYear } from "@/lib/academic";
+import { ACADEMIC_TERMS, academicTermQueryValues, normalizeAcademicTerm, normalizeAcademicYear } from "@/lib/academic";
 
 type Student = { id: string; name: string };
 type ScoreRow = {
   id?: string;
   academicYear?: string;
-  legacy?: boolean;
   classScore: string;
   examScore: string;
 };
@@ -64,19 +63,23 @@ export default function ScoresPage() {
         where("schoolId", "==", SCHOOL.id),
         where("studentId", "==", student.id),
         where("subject", "==", subject),
-        where("term", "==", term)
+        where("term", "in", academicTermQueryValues(term)),
       );
       const scoreSnapshot = await getDocs(scoreQuery);
       const matchingScores = scoreSnapshot.docs.filter((candidate) => {
-        const year = candidate.data().academicYear;
-        return year === academicYear || (includeLegacyScores && !year);
+        const data = candidate.data();
+        const year = normalizeAcademicYear(String(data.academicYear || ""));
+        return normalizeAcademicTerm(String(data.term || "")) === term
+          && (year === academicYear || (includeLegacyScores && !data.academicYear));
       });
       if (matchingScores.length === 0) {
         nextScores[student.id] = { ...EMPTY_SCORE };
         continue;
       }
 
-      const scoreDoc = matchingScores.find((candidate) => candidate.data().academicYear === academicYear)
+      const scoreDoc = matchingScores.find((candidate) =>
+        normalizeAcademicYear(String(candidate.data().academicYear || "")) === academicYear
+      )
         || matchingScores[0];
       const stored = scoreDoc.data();
       const migration = getLegacyAssessmentMigration(stored);
@@ -87,7 +90,6 @@ export default function ScoresPage() {
       nextScores[student.id] = {
         id: scoreDoc.id,
         academicYear: typeof stored.academicYear === "string" ? stored.academicYear : undefined,
-        legacy: !stored.academicYear,
         classScore: values.classScore === null ? "" : String(values.classScore),
         examScore: values.examScore === null ? "" : String(values.examScore),
       };
@@ -122,8 +124,14 @@ export default function ScoresPage() {
 
   async function saveScores() {
     setMessage("");
-    if (!isAcademicYear(academicYear)) {
+    const canonicalYear = normalizeAcademicYear(academicYear);
+    const canonicalTerm = normalizeAcademicTerm(term);
+    if (!canonicalYear) {
       setMessage("Use a valid academic year in the format YYYY/YYYY.");
+      return;
+    }
+    if (!canonicalTerm) {
+      setMessage("Select a valid academic term.");
       return;
     }
     if (!canManageAcademicClass(profile, selectedClass)) {
@@ -151,10 +159,8 @@ export default function ScoresPage() {
           studentName: student.name,
           class: selectedClass,
           subject,
-          term,
-          ...(score.legacy
-            ? {}
-            : { academicYear: score.academicYear || academicYear }),
+          term: canonicalTerm,
+          academicYear: canonicalYear,
           classScore: Number(score.classScore),
           examScore: Number(score.examScore),
           updatedAt: new Date().toISOString(),
@@ -169,14 +175,14 @@ export default function ScoresPage() {
           actorName: profile?.name || profile?.email,
           action: "score.saved",
           entity: "score",
-          entityId: score.id || `${student.id}-${subject}-${term}-${academicYear}`,
+          entityId: score.id || `${student.id}-${subject}-${canonicalTerm}-${canonicalYear}`,
           changes: {
             studentId: student.id,
             studentName: student.name,
             class: selectedClass,
             subject,
-            term,
-            academicYear,
+            term: canonicalTerm,
+            academicYear: canonicalYear,
             classScore: Number(score.classScore),
             examScore: Number(score.examScore),
           },
@@ -234,7 +240,7 @@ export default function ScoresPage() {
           </label>
           <label className="text-sm font-semibold text-gray-800">
             Academic year
-            <input value={academicYear} onChange={(event) => setAcademicYear(event.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1" />
+            <input value={academicYear} onChange={(event) => setAcademicYear(normalizeAcademicYear(event.target.value) || event.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1" />
           </label>
         </div>
         <label className="mb-4 flex items-center gap-2 text-sm font-medium text-gray-800">

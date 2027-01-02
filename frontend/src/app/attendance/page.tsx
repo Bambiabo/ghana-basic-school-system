@@ -6,7 +6,7 @@ import { db } from "@/lib/firebase";
 import { collection, doc, getDoc, getDocs, query, setDoc, where } from "firebase/firestore";
 import Link from "next/link";
 import { CLASSES, SCHOOL } from "@/lib/school";
-import { ACADEMIC_TERMS, isAcademicYear, isAcademicTerm } from "@/lib/academic";
+import { ACADEMIC_TERMS, isAcademicTerm, isAcademicYear, normalizeAcademicTerm, normalizeAcademicYear } from "@/lib/academic";
 import { attendanceDocumentId } from "@/lib/attendance-record.mjs";
 import { writeAuditLog } from "@/lib/audit";
 
@@ -100,7 +100,8 @@ export default function AttendancePage() {
     }
     const records: Record<string, AttendanceStatus> = {};
     for (const [studentId, { data }] of latestRecords) {
-      if (data.academicYear === academicYear && data.term === term
+      if (normalizeAcademicYear(String(data.academicYear || "")) === academicYear
+        && normalizeAcademicTerm(String(data.term || "")) === term
         && typeof data.status === "string" && ATTENDANCE_STATUSES.includes(data.status as AttendanceStatus)) {
         records[studentId] = data.status as AttendanceStatus;
       }
@@ -154,15 +155,17 @@ export default function AttendancePage() {
   }
 
   async function saveAttendance() {
+    const canonicalYear = normalizeAcademicYear(academicYear);
+    const canonicalTerm = normalizeAcademicTerm(term);
     if (!canManageAcademicClass(profile, effectiveClass)) {
       setMessage("You can only mark attendance for your assigned class.");
       return;
     }
-    if (!isAcademicYear(academicYear)) {
+    if (!canonicalYear) {
       setMessage("Enter a valid academic year in the format YYYY/YYYY.");
       return;
     }
-    if (!isAcademicTerm(term)) {
+    if (!canonicalTerm) {
       setMessage("Select a valid academic term.");
       return;
     }
@@ -192,8 +195,8 @@ export default function AttendancePage() {
           studentId: student.id,
           studentName: student.name,
           class: effectiveClass,
-          academicYear,
-          term,
+          academicYear: canonicalYear,
+          term: canonicalTerm,
           date: selectedDate,
           status,
           createdAt,
@@ -205,7 +208,7 @@ export default function AttendancePage() {
           action: "attendance.saved",
           entity: "attendance",
           entityId: attendanceId,
-          changes: { studentId: student.id, class: effectiveClass, academicYear, term, date: selectedDate, status },
+          changes: { studentId: student.id, class: effectiveClass, academicYear: canonicalYear, term: canonicalTerm, date: selectedDate, status },
         });
       }
       setMessage(`Attendance for ${selectedDate} saved successfully.`);
@@ -256,7 +259,7 @@ export default function AttendancePage() {
             Academic year
             <input
               value={academicYear}
-              onChange={(event) => changeDay(() => setAcademicYear(event.target.value))}
+              onChange={(event) => changeDay(() => setAcademicYear(normalizeAcademicYear(event.target.value) || event.target.value))}
               className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"
               placeholder="2026/2027"
             />

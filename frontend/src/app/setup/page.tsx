@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getToken } from "@/lib/api";
-import { isAcademicYear } from "@/lib/academic";
+import { normalizeAcademicYear } from "@/lib/academic";
 
 export default function SetupPage() {
   const router=useRouter();
@@ -19,12 +19,13 @@ export default function SetupPage() {
 
   async function save(){
     setMessage("");
-    if (!isAcademicYear(form.academicYear)) {
+    const academicYear = normalizeAcademicYear(form.academicYear);
+    if (!academicYear) {
       setMessage("Use a valid academic year in the format YYYY/YYYY.");
       return;
     }
     try{
-      await api("/api/school/setup",{method:"POST",body:JSON.stringify({...form,progress})});
+      await api("/api/school/setup",{method:"POST",body:JSON.stringify({...form,academicYear,progress})});
       setMessage("School setup saved.");
     }catch(error){setMessage(error instanceof Error?error.message:"Could not save setup");}
   }
@@ -44,7 +45,7 @@ export default function SetupPage() {
             <label>District<input value={form.district} onChange={(event)=>setForm({...form,district:event.target.value})} /></label>
             <label>Contact email<input type="email" value={form.contactEmail} onChange={(event)=>setForm({...form,contactEmail:event.target.value})} /></label>
             <label>Mobile / WhatsApp<input value={form.contactPhone} onChange={(event)=>setForm({...form,contactPhone:event.target.value})} placeholder="+233..." /></label>
-            <label>Academic year<input value={form.academicYear} onChange={(event)=>setForm({...form,academicYear:event.target.value})} /></label>
+            <label>Academic year<input value={form.academicYear} onChange={(event)=>setForm({...form,academicYear:normalizeAcademicYear(event.target.value)||event.target.value})} /></label>
             <label>Admission prefix<input value={form.admissionPrefix} onChange={(event)=>setForm({...form,admissionPrefix:event.target.value.toUpperCase()})} /></label>
             <label className="form-span">School address<textarea value={form.address} onChange={(event)=>setForm({...form,address:event.target.value})} /></label>
           </div>

@@ -8,7 +8,7 @@ import Link from "next/link";
 import { CLASSES, SCHOOL } from "@/lib/school";
 import { registerStudent } from "@/lib/admission";
 import { writeAuditLog } from "@/lib/audit";
-import { ACADEMIC_TERMS } from "@/lib/academic";
+import { ACADEMIC_TERMS, normalizeAcademicTerm, normalizeAcademicYear } from "@/lib/academic";
 
 type Student = {
   id: string;
@@ -328,7 +328,7 @@ export default function StudentsPage() {
                 </dl>
                 <div className="grid grid-cols-2 gap-3">
                   <label className="text-sm">Academic year
-                    <input value={viewYear} onChange={(event) => setViewYear(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                    <input value={viewYear} onChange={(event) => setViewYear(normalizeAcademicYear(event.target.value) || event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
                   </label>
                   <label className="text-sm">Term
                     <select value={viewTerm} onChange={(event) => setViewTerm(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
@@ -339,13 +339,17 @@ export default function StudentsPage() {
                 <div>
                   <h3 className="mb-2 font-semibold">Attendance</h3>
                   {viewAttendance.filter((record) =>
-                    record.academicYear === viewYear && record.term === viewTerm
+                    normalizeAcademicYear(String(record.academicYear || "")) === normalizeAcademicYear(viewYear)
+                    && normalizeAcademicTerm(String(record.term || "")) === normalizeAcademicTerm(viewTerm)
                   ).length === 0 ? (
                     <p className="text-sm text-gray-500">No attendance records for this period.</p>
                   ) : (
                     <div className="space-y-1 text-sm">
                       {viewAttendance
-                        .filter((record) => record.academicYear === viewYear && record.term === viewTerm)
+                        .filter((record) =>
+                          normalizeAcademicYear(String(record.academicYear || "")) === normalizeAcademicYear(viewYear)
+                          && normalizeAcademicTerm(String(record.term || "")) === normalizeAcademicTerm(viewTerm)
+                        )
                         .map((record) => (
                           <div key={String(record.id)} className="flex justify-between border-b py-1">
                             <span>{String(record.date || "—")}</span>
