@@ -1,71 +1,36 @@
 "use client";
+
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { onAuthStateChanged, signOut, User } from "firebase/auth";
-import { collection, doc, getDoc, getDocs, limit, query, where } from "firebase/firestore";
-import { auth, db } from "@/lib/firebase";
-import { SCHOOL } from "@/lib/school";
+import { api } from "@/lib/api";
 
 export type UserProfile = {
-  id: string;
+  id: number;
   uid: string;
-  name?: string;
-  email?: string;
-  role?: string;
+  name: string;
+  email: string;
+  role: string;
   status?: string;
   assignedClass?: string;
-  schoolId?: string;
+  schoolId?: string | null;
+  platformAdmin?: boolean;
 };
 
-/**
- * Loads the Firestore profile for a signed-in user.
- * Profiles are stored at users/{uid}. Older accounts were stored with a random
- * document ID, so fall back to a lookup by the uid field.
- */
-export async function getUserProfile(user: User): Promise<UserProfile | null> {
-  try {
-    const snap = await getDoc(doc(db, "users", user.uid));
-    if (snap.exists()) {
-      const data = snap.data() as Omit<UserProfile, "id">;
-      return { id: snap.id, ...data };
-    }
-  } catch {
-    // ignore and try the legacy lookup
-  }
-  try {
-    const legacy = await getDocs(query(
-      collection(db, "users"),
-      where("schoolId", "==", SCHOOL.id),
-      where("uid", "==", user.uid),
-      limit(1),
-    ));
-    if (!legacy.empty) {
-      const d = legacy.docs[0];
-      const data = d.data() as Omit<UserProfile, "id">;
-      return { id: d.id, ...data };
-    }
-  } catch {
-    // blocked by security rules or not found
-  }
-
-  return null;
-}
-
 export function isApproved(profile: UserProfile | null) {
-  if (!profile) return false;
-  return profile.status === "approved" && profile.schoolId === "vibrant-educational-complex";
+  return Boolean(profile);
 }
 
-export function normalizedRole(profile: UserProfile | null): "admin" | "head_teacher" | "teacher" | "" {
+export function normalizedRole(profile: UserProfile | null): "admin" | "head_teacher" | "teacher" | "accountant" | "parent" | "" {
   const role = profile?.role?.trim().toLowerCase().replace(/[\s-]+/g, "_") || "";
-  if (role === "admin") return "admin";
-  if (role === "head_teacher" || role === "headmaster" || role === "head") return "head_teacher";
+  if (role === "admin" || role === "school_admin") return "admin";
+  if (role === "head_teacher" || role === "headmaster" || role === "head" || role === "head/proprietor") return "head_teacher";
   if (role === "teacher") return "teacher";
+  if (role === "accountant") return "accountant";
+  if (role === "parent") return "parent";
   return "";
 }
 
 export function isAdmin(profile: UserProfile | null) {
-  if (!profile) return false;
   return isApproved(profile) && normalizedRole(profile) === "admin";
 }
 
@@ -74,7 +39,7 @@ export function isHeadTeacher(profile: UserProfile | null) {
 }
 
 export function canManageFees(profile: UserProfile | null) {
-  return isAdmin(profile) || isHeadTeacher(profile);
+  return isAdmin(profile) || isHeadTeacher(profile) || normalizedRole(profile) === "accountant";
 }
 
 export function canUseAcademics(profile: UserProfile | null) {
@@ -88,53 +53,42 @@ export function canManageAcademicClass(profile: UserProfile | null, className: s
     && profile?.assignedClass === className;
 }
 
-/**
- * Guards a page: only signed-in, admin-approved users may stay.
- * Pass one of the role-specific options for protected pages.
- */
 export function useAuthGuard(options: {
   requireAdmin?: boolean;
   requireHeadTeacher?: boolean;
   requireFees?: boolean;
   requireAcademics?: boolean;
 } = {}) {
-  const {
-    requireAdmin = false,
-    requireHeadTeacher = false,
-    requireFees = false,
-    requireAcademics = false,
-  } = options;
+  const { requireAdmin = false, requireHeadTeacher = false, requireFees = false, requireAcademics = false } = options;
   const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<UserProfile | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      if (!currentUser) {
-        router.replace("/login");
-        return;
+    let active = true;
+    (async () => {
+      try {
+        const p = await api<UserProfile>("/api/me");
+        if (!active) return;
+        p.uid = String(p.id);
+        if (
+          (requireAdmin && !isAdmin(p))
+          || (requireHeadTeacher && !isHeadTeacher(p) && !isAdmin(p))
+          || (requireFees && !canManageFees(p))
+          || (requireAcademics && !canUseAcademics(p))
+        ) {
+          router.replace("/dashboard");
+          return;
+        }
+        setUser(p);
+        setProfile(p);
+        setReady(true);
+      } catch {
+        if (active) router.replace("/login");
       }
-      const p = await getUserProfile(currentUser);
-      if (!isApproved(p)) {
-        await signOut(auth);
-        router.replace("/login?status=pending");
-        return;
-      }
-      if (
-        (requireAdmin && !isAdmin(p))
-        || (requireHeadTeacher && !isHeadTeacher(p) && !isAdmin(p))
-        || (requireFees && !canManageFees(p))
-        || (requireAcademics && !canUseAcademics(p))
-      ) {
-        router.replace("/dashboard");
-        return;
-      }
-      setUser(currentUser);
-      setProfile(p);
-      setReady(true);
-    });
-    return () => unsubscribe();
+    })();
+    return () => { active = false; };
   }, [router, requireAdmin, requireHeadTeacher, requireFees, requireAcademics]);
 
   return { user, profile, ready };

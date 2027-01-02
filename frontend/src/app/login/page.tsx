@@ -4,9 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { SCHOOL } from "@/lib/school";
-import { signInWithEmailAndPassword, signOut } from "firebase/auth";
-import { getUserProfile } from "@/lib/useAuthGuard";
-import { auth } from "@/lib/firebase";
+import { api } from "@/lib/api";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -24,23 +22,7 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      const profile = await getUserProfile(cred.user);
-      if (!profile) {
-        await signOut(auth);
-        setError("No staff profile found for this account. Please contact the school admin.");
-        return;
-      }
-      if (profile.status === "revoked") {
-        await signOut(auth);
-        setError("Your access has been revoked. Please contact the school admin.");
-        return;
-      }
-      if (profile.status !== "approved") {
-        await signOut(auth);
-        setError("Your account is waiting for approval by the school admin.");
-        return;
-      }
+      await api("/api/login", { method: "POST", body: JSON.stringify({ email: email.trim(), password }) });
       router.push("/dashboard");
     } catch (err: unknown) {
       const code = typeof err === "object" && err !== null && "code" in err ? String(err.code) : "";

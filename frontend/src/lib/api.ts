@@ -1,5 +1,4 @@
-export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "https://ghana-basic-school-system.onrender.com";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
 export type SessionUser = {
   id: number;
@@ -11,28 +10,20 @@ export type SessionUser = {
 };
 
 export function getToken() {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem("school_token");
+  return null;
 }
 
 export function getSessionUser(): SessionUser | null {
-  if (typeof window === "undefined") return null;
-  const value = window.localStorage.getItem("school_user");
-  try {
-    return value ? JSON.parse(value) : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export function saveSession(token: string, user: SessionUser) {
-  window.localStorage.setItem("school_token", token);
-  window.localStorage.setItem("school_user", JSON.stringify(user));
+  void token;
+  void user;
 }
 
 export function clearSession() {
-  window.localStorage.removeItem("school_token");
-  window.localStorage.removeItem("school_user");
+  // Session cookie is cleared by POST /api/logout.
 }
 
 export async function api<T = unknown>(
@@ -46,7 +37,7 @@ export async function api<T = unknown>(
   }
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
-  const response = await fetch(`${API_URL}${path}`, { ...options, headers });
+  const response = await fetch(`${API_URL}${path}`, { ...options, headers, credentials: "include" });
   let data: unknown = null;
   try {
     data = await response.json();

@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { signOut } from "firebase/auth";
-import { auth } from "@/lib/firebase";
+import { api } from "@/lib/api";
 import { useAuthGuard, isAdmin, canManageFees } from "@/lib/useAuthGuard";
 import Link from "next/link";
 import { SCHOOL } from "@/lib/school";
@@ -54,7 +53,7 @@ export default function DashboardPage() {
   }, [ready]);
 
   const handleLogout = async () => {
-    await signOut(auth);
+    await api("/api/logout", { method: "POST" }).catch(() => undefined);
     router.push("/login");
   };
 

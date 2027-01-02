@@ -3,36 +3,43 @@
 import { useState } from "react";
 import Link from "next/link";
 import { SCHOOL } from "@/lib/school";
-import { sendPasswordResetEmail } from "firebase/auth";
-import { auth } from "@/lib/firebase";
+import { api } from "@/lib/api";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [code, setCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [resetComplete, setResetComplete] = useState(false);
 
   const sendReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setLoading(true);
     try {
-      await sendPasswordResetEmail(auth, email.trim());
+      await api("/api/forgot-password", { method:"POST", body:JSON.stringify({ email:email.trim() }) });
       setSent(true);
-    } catch (err: unknown) {
-      const code = typeof err === "object" && err !== null && "code" in err ? String(err.code) : "";
-      if (code === "auth/invalid-email") {
-        setError("Please enter a valid email address.");
-      } else if (code === "auth/user-not-found") {
-        // Don't reveal whether an account exists.
-        setSent(true);
-      } else if (code === "auth/too-many-requests") {
-        setError("Too many attempts. Please wait a few minutes and try again.");
-      } else if (code === "auth/network-request-failed") {
-        setError("Network error. Check your internet connection.");
-      } else {
-        setError("Could not send the reset email. Please try again.");
-      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send the reset code.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const completeReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      await api("/api/reset-password", {
+        method: "POST",
+        body: JSON.stringify({ email: email.trim(), code: code.trim(), newPassword }),
+      });
+      setResetComplete(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reset the password.");
     } finally {
       setLoading(false);
     }
@@ -47,15 +54,20 @@ export default function ForgotPasswordPage() {
           <p className="text-gray-500 mt-1">{SCHOOL.name}</p>
         </div>
 
-        {sent ? (
+        {resetComplete ? (
           <div className="text-center">
-            <p className="text-gray-700 mb-6">
-              If an account exists for <strong>{email}</strong>, a password reset link has been sent.
-              Check your inbox (and spam folder), then follow the link to choose a new password.
-            </p>
-            <Link href="/login" className="bg-indigo-800 text-white px-6 py-2 rounded-lg inline-block">
-              Back to Login
-            </Link>
+            <p className="text-green-700 mb-6">Password reset successfully.</p>
+            <Link href="/login" className="bg-indigo-800 text-white px-6 py-2 rounded-lg inline-block">Go to Login</Link>
+          </div>
+        ) : sent ? (
+          <div className="text-center">
+            {error && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg mb-4">{error}</div>}
+            <p className="text-gray-700 mb-4">Enter the 6-digit code and choose a strong new password.</p>
+            <form onSubmit={completeReset} className="space-y-4 text-left">
+              <input aria-label="Reset code" type="text" inputMode="numeric" pattern="[0-9]{6}" required value={code} onChange={(e) => setCode(e.target.value)} className="w-full border rounded-lg px-4 py-3" placeholder="6-digit code" />
+              <input aria-label="New password" type="password" required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full border rounded-lg px-4 py-3" placeholder="New password" />
+              <button type="submit" disabled={loading} className="w-full bg-indigo-800 text-white font-semibold py-3 rounded-lg disabled:opacity-50">{loading ? "Resetting..." : "Reset Password"}</button>
+            </form>
           </div>
         ) : (
           <>

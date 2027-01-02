@@ -42,6 +42,7 @@ app.use(cors({
     if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
     return callback(new Error("Origin not allowed"));
   },
+  credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
   allowedHeaders: ["Content-Type", "Authorization"]
 }));
@@ -289,6 +290,11 @@ function validatePassword(password) {
 }
 function generateCode() { return crypto.randomInt(100000, 1000000).toString(); }
 function hashCode(code) { return crypto.createHash("sha256").update(code).digest("hex"); }
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#039;"
+  })[character]);
+}
 function asyncRoute(handler) { return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next); }
 
 const loginAttempts = new Map();
@@ -306,8 +312,11 @@ function recordAttempt(key, store) {
 }
 
 async function authenticateToken(req, res, next) {
-  const [scheme, token] = (req.headers.authorization || "").split(" ");
-  if (scheme !== "Bearer" || !token) return res.status(401).json({ error: "Authentication required" });
+  const [scheme, bearerToken] = (req.headers.authorization || "").split(" ");
+  const cookieToken = (req.headers.cookie || "").split(";").map((part) => part.trim())
+    .find((part) => part.startsWith("school_session="))?.slice("school_session=".length);
+  const token = scheme === "Bearer" && bearerToken ? bearerToken : cookieToken;
+  if (!token) return res.status(401).json({ error: "Authentication required" });
   try {
     const claims = jwt.verify(token, jwtSecret, {
       algorithms: ["HS256"], issuer: "ghana-basic-school", audience: "school-management"
@@ -343,6 +352,9 @@ function requirePlatformAdmin(req, res, next) {
 }
 function requireActiveSchool(req, res, next) {
   if (req.user.school_status === "suspended") return res.status(403).json({ error: "This school is suspended. Contact platform support." });
+  if (req.user.school_status === "trial" && req.user.trial_ends_at && new Date(req.user.trial_ends_at).getTime() < Date.now()) {
+    return res.status(402).json({ error: "The school trial has expired. Contact platform support." });
+  }
   next();
 }
 
@@ -370,7 +382,7 @@ app.post("/api/send-verification", asyncRoute(async (req, res) => {
       from: process.env.RESEND_FROM || "Ghana Basic School <onboarding@resend.dev>",
       to: email,
       subject: "Your Ghana Basic School verification code",
-      html: `<p>Hello ${name || "there"},</p><p>Your verification code is <strong>${code}</strong>. It expires in 10 minutes.</p>`
+      html: `<p>Hello ${escapeHtml(name || "there")},</p><p>Your verification code is <strong>${code}</strong>. It expires in 10 minutes.</p>`
     }).catch((error) => console.error("Verification email failed:", error.message));
   }
   res.json({ message: "If email delivery is configured, a verification code has been sent." });
@@ -482,14 +494,31 @@ app.post("/api/login", asyncRoute(async (req,res) => {
   const token=jwt.sign(
     {id:user.id,email:user.email,name:user.name,role,schoolId:user.school_id,platformAdmin:user.platform_admin},
     jwtSecret,{expiresIn:"8h",issuer:"ghana-basic-school",audience:"school-management"});
+  res.setHeader("Set-Cookie", `school_session=${encodeURIComponent(token)}; HttpOnly; ${NODE_ENV === "production" ? "Secure; " : ""}SameSite=Strict; Path=/; Max-Age=28800`);
   res.json({token,user:{id:user.id,name:user.name,email:user.email,role,schoolId:user.school_id,platformAdmin:user.platform_admin}});
 }));
 
 app.use("/api", authenticateToken);
 app.use("/api",(req,res,next)=>{
   if (req.path.startsWith("/platform")) return next();
+  if (req.path === "/logout") return next();
   if (req.platformAdmin) return next();
   return requireActiveSchool(req,res,next);
+});
+
+app.get("/api/me", asyncRoute(async (req, res) => {
+  res.json({
+    id: req.user.id,
+    name: req.user.name,
+    email: req.user.email,
+    role: LEGACY_ROLE_MAP[req.user.role] || req.user.role,
+    schoolId: req.user.school_id,
+    platformAdmin: req.platform_admin || req.user.platform_admin,
+  });
+}));
+app.post("/api/logout", (req, res) => {
+  res.setHeader("Set-Cookie", `school_session=; HttpOnly; ${NODE_ENV === "production" ? "Secure; " : ""}SameSite=Strict; Path=/; Max-Age=0`);
+  res.json({ message: "Logged out" });
 });
 
 app.get("/api/pending-users",requireRole("School Admin","Head/Proprietor"),asyncRoute(async(req,res)=>{
