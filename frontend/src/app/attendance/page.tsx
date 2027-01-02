@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { canManageAcademicClass, normalizedRole, useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { collection, doc, getDocs, query, setDoc, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, setDoc, where } from "firebase/firestore";
 import Link from "next/link";
 import { CLASSES, SCHOOL } from "@/lib/school";
 import { ACADEMIC_TERMS, isAcademicYear, isAcademicTerm } from "@/lib/academic";
+import { attendanceDocumentId } from "@/lib/attendance-record.mjs";
 import { writeAuditLog } from "@/lib/audit";
 
 type AttendanceStatus = "Present" | "Absent" | "Late" | "Excused";
@@ -19,6 +20,16 @@ function localDateString(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function attendanceRecordTime(data: Record<string, unknown>) {
+  const timestamp = data.updatedAt || data.createdAt;
+  if (typeof timestamp === "string") return Date.parse(timestamp) || 0;
+  if (timestamp && typeof timestamp === "object" && "toMillis" in timestamp
+    && typeof timestamp.toMillis === "function") {
+    return timestamp.toMillis();
+  }
+  return 0;
 }
 
 export default function AttendancePage() {
@@ -74,13 +85,24 @@ export default function AttendancePage() {
       where("date", "==", selectedDate),
     ));
     const classStudentIds = new Set(classStudents.map((student) => student.id));
-    const records: Record<string, AttendanceStatus> = {};
+    const latestRecords = new Map<string, { id: string; data: Record<string, unknown> }>();
     for (const attendanceDoc of snapshot.docs) {
       const data = attendanceDoc.data();
-      if (data.academicYear !== academicYear || data.term !== term) continue;
       const studentId = String(data.studentId || "");
-      if (classStudentIds.has(studentId) && ATTENDANCE_STATUSES.includes(data.status)) {
-        records[studentId] = data.status;
+      if (!classStudentIds.has(studentId)) continue;
+      const existing = latestRecords.get(studentId);
+      const isCanonical = attendanceDoc.id === attendanceDocumentId(SCHOOL.id, studentId, selectedDate);
+      const existingIsCanonical = existing?.id === attendanceDocumentId(SCHOOL.id, studentId, selectedDate);
+      if (!existing || (isCanonical && !existingIsCanonical)
+        || (isCanonical === existingIsCanonical && attendanceRecordTime(data) > attendanceRecordTime(existing.data))) {
+        latestRecords.set(studentId, { id: attendanceDoc.id, data });
+      }
+    }
+    const records: Record<string, AttendanceStatus> = {};
+    for (const [studentId, { data }] of latestRecords) {
+      if (data.academicYear === academicYear && data.term === term
+        && typeof data.status === "string" && ATTENDANCE_STATUSES.includes(data.status as AttendanceStatus)) {
+        records[studentId] = data.status as AttendanceStatus;
       }
     }
     return records;
@@ -157,15 +179,15 @@ export default function AttendancePage() {
     setMessage("");
     try {
       for (const student of students) {
-        const attendanceId = [
-          SCHOOL.id,
-          student.id,
-          academicYear.replace("/", "-"),
-          term.replace(" ", "-").toLowerCase(),
-          selectedDate,
-        ].join("_");
+        const attendanceId = attendanceDocumentId(SCHOOL.id, student.id, selectedDate);
         const status = attendance[student.id];
-        await setDoc(doc(db, "attendance", attendanceId), {
+        const attendanceRef = doc(db, "attendance", attendanceId);
+        const existing = await getDoc(attendanceRef);
+        const savedAt = new Date().toISOString();
+        const createdAt = existing.exists() && typeof existing.data().createdAt === "string"
+          ? existing.data().createdAt
+          : savedAt;
+        await setDoc(attendanceRef, {
           schoolId: SCHOOL.id,
           studentId: student.id,
           studentName: student.name,
@@ -174,7 +196,8 @@ export default function AttendancePage() {
           term,
           date: selectedDate,
           status,
-          createdAt: new Date().toISOString(),
+          createdAt,
+          updatedAt: savedAt,
         });
         await writeAuditLog({
           actorUid: profile!.uid,

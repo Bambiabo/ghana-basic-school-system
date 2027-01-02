@@ -5,7 +5,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { Resend } from "resend";
 import pkg from "pg";
-import { validateAssessment, validatePassword as isStrongPassword } from "./validation.js";
+import { hasExactAttendanceRoster, isValidCalendarDate, validateAssessment, validatePassword as isStrongPassword } from "./validation.js";
 
 const { Pool } = pkg;
 const app = express();
@@ -954,10 +954,14 @@ app.get("/api/attendance",requireRole("School Admin","Head/Proprietor","Teacher"
 app.post("/api/attendance",requireRole("School Admin","Head/Proprietor","Teacher"),asyncRoute(async(req,res)=>{
   const date=requireString(req.body.date,"Date",10);
   const className=requireString(req.body.class,"Class",30);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)||typeof req.body.records!== "object"||req.body.records===null) return res.status(400).json({error:"Valid date, class and attendance records are required"});
+  if (!isValidCalendarDate(date) || !req.body.records || typeof req.body.records!=="object" || Array.isArray(req.body.records)) {
+    return res.status(400).json({error:"Valid date, class and attendance records are required"});
+  }
   if (!await hasClassAssignment(req.user,className)) return res.status(403).json({error:"You are not assigned to this class"});
-  for (const status of Object.values(req.body.records)) {
-    if (!["Present","Absent","Late","Excused"].includes(status)) return res.status(400).json({error:"Invalid attendance status"});
+  const roster=await pool.query("SELECT id FROM students WHERE school_id=$1 AND class=$2 ORDER BY id",[req.schoolId,className]);
+  const rosterIds=roster.rows.map((student)=>String(student.id));
+  if (!hasExactAttendanceRoster(req.body.records,rosterIds)) {
+    return res.status(400).json({error:"Attendance must include each student in the selected class exactly once"});
   }
   await pool.query(`
     INSERT INTO attendance (school_id,class,date,records) VALUES ($1,$2,$3,$4)
