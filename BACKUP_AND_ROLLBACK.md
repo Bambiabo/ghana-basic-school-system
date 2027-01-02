@@ -18,6 +18,12 @@ pg_dump --format=custom --no-owner "<DATABASE_URL>" \
 
 Do not remove or rewrite the backup after migration.
 
+## Admin Panel JSON export
+
+The Admin Panel can download school-scoped Firestore collections as a timestamped JSON file. The export includes record counts and reads in pages, but it is collected collection-by-collection and is not a transactionally consistent snapshot. It does not back up Firebase Authentication accounts or the PostgreSQL database.
+
+Treat the downloaded file as a portable data export, not the only disaster-recovery backup. Store it in encrypted, access-controlled storage. Configure a scheduled Firestore managed export to a protected Cloud Storage bucket and periodically test restoring it to a separate project. The application does not provide an in-app restore operation.
+
 ## Staging migration
 
 Set `ALLOW_STAGING_MIGRATION=true` and never set `NODE_ENV=production`.

@@ -3,7 +3,20 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuthGuard } from "@/lib/useAuthGuard";
 import { db } from "@/lib/firebase";
-import { collection, getDocs, updateDoc, setDoc, doc, deleteDoc, query, where } from "firebase/firestore";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  query,
+  setDoc,
+  startAfter,
+  updateDoc,
+  where,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
+} from "firebase/firestore";
 import Link from "next/link";
 import { SCHOOL, ADMIN_EMAILS, CLASSES } from "@/lib/school";
 
@@ -21,6 +34,9 @@ export default function AdminPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [backingUp, setBackingUp] = useState(false);
+  const [backupProgress, setBackupProgress] = useState("");
+  const [backupError, setBackupError] = useState("");
+  const [backupSuccess, setBackupSuccess] = useState("");
 
   const { ready, profile } = useAuthGuard({ requireAdmin: true });
 
@@ -72,8 +88,10 @@ export default function AdminPage() {
 
   const downloadBackup = async () => {
     setBackingUp(true);
+    setBackupError("");
+    setBackupSuccess("");
     try {
-      const collections = [
+      const collectionNames = [
         "users",
         "students",
         "scores",
@@ -89,24 +107,52 @@ export default function AdminPage() {
         "admissionNumbers",
       ];
       const backup: Record<string, Array<{ id: string } & Record<string, unknown>>> = {};
+      const recordCounts: Record<string, number> = {};
+      const pageSize = 500;
 
-      for (const col of collections) {
-        const snapshot = await getDocs(query(collection(db, col), where("schoolId", "==", SCHOOL.id)));
-        backup[col] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      for (const [index, col] of collectionNames.entries()) {
+        setBackupProgress(`Backing up ${col} (${index + 1} of ${collectionNames.length})`);
+        const records: Array<{ id: string } & Record<string, unknown>> = [];
+        let cursor: QueryDocumentSnapshot | undefined;
+        while (true) {
+          const constraints: QueryConstraint[] = [where("schoolId", "==", SCHOOL.id)];
+          if (cursor) constraints.push(startAfter(cursor));
+          constraints.push(limit(pageSize));
+          const snapshot = await getDocs(query(collection(db, col), ...constraints));
+          records.push(...snapshot.docs.map((document) => ({ id: document.id, ...document.data() })));
+          if (snapshot.size < pageSize) break;
+          cursor = snapshot.docs[snapshot.docs.length - 1];
+        }
+        backup[col] = records;
+        recordCounts[col] = records.length;
       }
 
-      const dataStr = JSON.stringify(backup, null, 2);
+      const exportedAt = new Date().toISOString();
+      const dataStr = JSON.stringify({
+        format: "ghana-basic-school-backup",
+        version: 1,
+        schoolId: SCHOOL.id,
+        exportedAt,
+        recordCounts,
+        collections: backup,
+      }, null, 2);
       const blob = new Blob([dataStr], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `ghana-school-backup-${new Date().toISOString().split("T")[0]}.json`;
+      a.download = `ghana-school-backup-${exportedAt.replace(/[:.]/g, "-")}.json`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      alert("Backup failed. Please try again.");
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setBackupSuccess(`Backup downloaded with ${Object.values(recordCounts).reduce((total, count) => total + count, 0)} records.`);
+    } catch (error) {
+      console.error("School backup failed", error);
+      setBackupError(error instanceof Error ? `Backup failed: ${error.message}` : "Backup failed. Please try again.");
+    } finally {
+      setBackingUp(false);
+      setBackupProgress("");
     }
-    setBackingUp(false);
   };
 
   if (loading) return <div className="p-8 text-center">Loading...</div>;
@@ -141,7 +187,7 @@ export default function AdminPage() {
         {/* Backup Button */}
         <div className="bg-white rounded-xl shadow p-4 mb-6">
           <h2 className="font-semibold text-lg mb-2">Data Backup</h2>
-          <p className="text-sm text-gray-500 mb-3">Download school users and all academic, fee, history, communication and audit records.</p>
+          <p className="text-sm text-gray-500 mb-3">Download a timestamped JSON export of school users and academic, fee, history, communication and audit records. It contains sensitive personal and financial data; store it securely.</p>
           <button
             onClick={downloadBackup}
             disabled={backingUp}
@@ -149,6 +195,9 @@ export default function AdminPage() {
           >
             {backingUp ? "Preparing Backup..." : "Download Backup"}
           </button>
+          {backupProgress && <p className="mt-2 text-sm text-gray-600" role="status">{backupProgress}</p>}
+          {backupError && <p className="mt-2 text-sm text-red-700" role="alert">{backupError}</p>}
+          {backupSuccess && <p className="mt-2 text-sm text-green-700" role="status">{backupSuccess}</p>}
         </div>
 
         {/* Pending Approvals */}
