@@ -101,9 +101,15 @@ export default function CommunicationsPage() {
         },
         body: JSON.stringify({ recipients, message: message.trim(), mode }),
       });
-      const payload = await response.json().catch(() => null) as { error?: string; recipientCount?: number } | null;
+      const payload = await response.json().catch(() => null) as {
+        error?: string;
+        recipientCount?: number;
+        logRecorded?: boolean;
+      } | null;
       if (!response.ok) throw new Error(payload?.error || "SMS could not be sent.");
-      setSuccess(`Message sent to ${payload?.recipientCount ?? recipients.length} recipient(s).`);
+      setSuccess(payload?.logRecorded === false
+        ? `Message sent to ${payload.recipientCount ?? recipients.length} recipient(s), but the delivery log could not be updated. Do not resend.`
+        : `Message sent to ${payload?.recipientCount ?? recipients.length} recipient(s).`);
       setConfirmed(false);
       await load();
     } catch (sendError) {
